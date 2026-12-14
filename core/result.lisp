@@ -24,6 +24,7 @@
 
            #:test
            #:test-name
+           #:test-kind
            #:test-description
            #:passed-tests
            #:failed-tests
@@ -130,6 +131,10 @@
          :reader test-name)
    (description :initarg :description
                 :reader test-description)
+   ;; :SYSTEM or :SUITE for the groups around the tests, NIL otherwise
+   (kind :initarg :kind
+         :initform nil
+         :reader test-kind)
    (passed :initarg :passed
            :initform nil
            :accessor test-passed-tests)
