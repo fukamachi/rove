@@ -91,9 +91,6 @@
                (not (passedp (stats-context *stats*))))
       (error 'quit-early))))
 
-(defmacro with-testing-with-options (desc (&key name timeout) &body body)
-  `(call-with-testing-with-options ,desc ,name (lambda () ,@body) ,timeout))
-
 (defmacro deftest (name-and-options &body body)
   (destructuring-bind (name &key (compile-at *default-test-compilation-time*)
                                  marks
@@ -118,7 +115,7 @@
                    ,definition)))))
 
 (defmacro testing (desc &body body)
-  `(with-testing-with-options ,desc () ,@body))
+  `(call-with-testing-with-options ,desc nil (lambda () ,@body)))
 
 (defmacro failing (desc &body body)
   "Execute BODY expecting all assertions to fail. If any assertion passes,
