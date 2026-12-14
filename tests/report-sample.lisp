@@ -5,6 +5,7 @@
 ;; Deliberately mixed results; run by rove/tests/report through :junit-file.
 
 (deftest sample-pass
+  (diag "note <1>")
   (ok (= 1 1)))
 
 (deftest sample-fail

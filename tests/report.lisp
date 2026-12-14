@@ -103,8 +103,14 @@ Returns the failed assertions it recorded."
 (deftest junit-style-prints-xml
   (let ((xml (with-output-to-string (*standard-output*)
                (run :rove/tests/report-sample :style :junit))))
-    (ok (search "<?xml" xml))
-    (ok (search "name=\"sample-fail\"" xml))))
+    (ok (eql 0 (search "<?xml" xml)) "diag is not printed before the XML")
+    (ok (search "name=\"sample-fail\"" xml))
+    (ok (search (format nil "<system-out>note &lt;1&gt;~%</system-out>") xml)
+        "diag goes into <system-out>, escaped")
+    (ok (< (search "name=\"sample-pass\"" xml)
+           (search "<system-out>" xml)
+           (search "name=\"sample-fail\"" xml))
+        "in its own testcase")))
 
 (deftest junit-xml-escaping
   (let ((reporter (make-instance 'junit-reporter :stream (make-broadcast-stream))))

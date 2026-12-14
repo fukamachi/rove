@@ -212,6 +212,8 @@ Evaluates before/after running a each test in the package.
 
 `:junit-file` writes a JUnit XML report (one `<testsuite>` per package, one `<testcase>` per `deftest`, nested `testing` blocks folded into their test) in addition to whatever `:style` prints; `:style :junit` prints that XML instead of the spec output.
 
+With `:style :junit`, `diag` messages go into the XML as `<system-out>` of their test case. What the test code itself writes to `*standard-output*` is not captured and ends up mixed with the XML, so use `:junit-file` when a clean file is needed.
+
 `:shard` / `:shards` split the selected tests across CI jobs. Each test is assigned to a shard by a hash of its name, so the split is stable across runs and balanced across suites. `shard` must be an integer with `0 <= shard < shards` (convert 1-based CI indices yourself). Suites with no selected tests are skipped entirely, including `setup` / `teardown`.
 
 ### run* (package-pattern &key style env)
