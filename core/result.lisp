@@ -1,5 +1,5 @@
 (in-package #:cl-user)
-(defpackage #:rove/core/result
+(uiop:define-package #:rove/core/result
   (:use #:cl)
   (:export #:passed
            #:failed
