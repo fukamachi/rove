@@ -10,6 +10,7 @@
                 #:remove-test
                 #:system-suites
                 #:suite-name
+                #:suite-tests
                 #:run-suite-tests
                 #:package-suite
                 #:all-suites
@@ -37,38 +38,51 @@
 (defparameter *rove-standard-output* nil)
 (defparameter *rove-error-output* nil)
 
+(defvar *warn-on-empty-system* nil)
+
+(define-condition no-tests-found (warning)
+  ((system-name :initarg :system-name :reader no-tests-found-system-name))
+  (:report (lambda (condition stream)
+             (format stream "No tests found for system ~A."
+                     (no-tests-found-system-name condition)))))
+
 (defgeneric run-system (system)
   (:method ((system symbol))
     (run-system (asdf:find-system system)))
   (:method ((system string))
     (run-system (asdf:find-system system)))
   (:method ((system asdf:system))
-    #+quicklisp (ql:quickload (asdf:component-name system) :silent t)
-    #-quicklisp (asdf:load-system (asdf:component-name system))
+    (let ((warn-on-empty *warn-on-empty-system*)
+          (*warn-on-empty-system* nil)
+          (system-name (asdf:component-name system))
+          (test-count 0))
+      #+quicklisp (ql:quickload system-name :silent t)
+      #-quicklisp (asdf:load-system system-name)
 
-    (system-tests-begin *stats* system)
-    (with-context (context :name (asdf:component-name system) :kind :system)
-      (typecase system
-        (asdf:package-inferred-system
-          (let* ((package-name (string-upcase (asdf:component-name system)))
-                 (package (find-package package-name)))
-            (unless package
-              (setf package (find-package package-name)))
-            ;; Loading dependencies beforehand
-            (let ((pkgs (system-packages system)))
-              (dolist (package pkgs)
-                (let ((suite (package-suite package)))
-                  (when suite
-                    (run-suite-tests suite)))))
+      (system-tests-begin *stats* system)
+      (flet ((run-and-count-suite (suite)
+               (when (and warn-on-empty suite)
+                 (incf test-count (length (suite-tests suite))))
+               (run-suite-tests suite)))
+        (with-context (context :name system-name :kind :system)
+          (typecase system
+            (asdf:package-inferred-system
+             (let ((package (find-package (string-upcase system-name))))
+               (dolist (dependency-package (system-packages system))
+                 (let ((suite (package-suite dependency-package)))
+                   (when suite
+                     (run-and-count-suite suite))))
 
-            (when package
-              (let ((suite (package-suite package)))
-                (when suite
-                  (run-suite-tests suite))))))
-        (otherwise
-          (dolist (suite (system-suites system))
-            (run-suite-tests suite)))))
-    (system-tests-finish *stats* system)))
+               (when package
+                 (let ((suite (package-suite package)))
+                   (when suite
+                     (run-and-count-suite suite))))))
+            (otherwise
+             (dolist (suite (system-suites system))
+               (run-and-count-suite suite))))))
+      (when (and warn-on-empty (zerop test-count))
+        (warn 'no-tests-found :system-name system-name))
+      (system-tests-finish *stats* system))))
 
 (defun call-with-suite (function)
   (let ((*stats* (or *stats*
@@ -97,7 +111,8 @@
     (call-with-suite
      (lambda ()
        (dolist (system system-designators)
-         (run-system system))))))
+         (let ((*warn-on-empty-system* t))
+           (run-system system)))))))
 
 (defun run-test-functions (test-functions)
   (call-with-suite
