@@ -184,3 +184,8 @@
              (check-tree wrapper)))
          (check-reporters))
     (asdf:clear-system "rove-model-fixtures")))
+
+(deftest test-kind-is-internal
+  (dolist (package '(:rove :rove/core/result))
+    (ok (not (eq :external (nth-value 1 (find-symbol "TEST-KIND" package))))
+        (format nil "~A does not export test-kind" package))))
