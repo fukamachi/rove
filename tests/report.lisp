@@ -46,6 +46,32 @@ Returns the failed assertions it recorded."
     (ok (search (format nil "~%     c") diff) "line shifted by the removal still matches")
     (ok (search (format nil "~%    +d") diff) "added line marked")))
 
+(deftest line-diff-hunks
+  (let* ((left (format nil "~{~D~^~%~}" (loop for i from 1 to 20 collect i)))
+         (right (substitute #\x #\9 left :count 1))
+         (diff (format-value-diff left right)))
+    (ok (search (format nil "~%    @@ -6,7 +6,7 @@") diff) "hunk header")
+    (ok (search (format nil "~%    -9~%    +x") diff))
+    (ok (search (format nil "~%     6~%") diff) "three lines of context")
+    (ng (search (format nil "~%     5~%") diff) "lines outside the context are left out")
+    (ng (search "left:" diff) "multi-line values are not printed whole")))
+
+(deftest line-diff-large-input
+  ;; 50001 lines each, one differs: must not build a 50001^2 table.
+  (let* ((s (make-string 50000 :initial-element #\Newline))
+         (diff (failed-diff (string= s (concatenate 'string s "x")))))
+    (ok (search (format nil "~%    +x") diff))
+    (ok (< (count #\Newline diff) 20) "only the changed hunk is printed")))
+
+(deftest line-diff-over-cap
+  (let* ((rove/core/diff:*diff-max-cells* 10)
+         (diff (format-value-diff (format nil "a~%b~%c") (format nil "x~%y~%z"))))
+    (ok (search "line diff skipped: 3 and 3 lines" diff))
+    (ng (search "+x" diff)))
+  (let ((rove/core/diff:*diff-max-cells* 10))
+    (ok (search "-b" (format-value-diff (format nil "a~%a~%a~%b~%a") (format nil "a~%a~%a~%c~%a")))
+        "common head and tail do not count against the cap")))
+
 (deftest diff-print-limits
   (let ((diff (format-value-diff (make-list 1000 :initial-element 0) nil)))
     (ok (search "..." diff)))

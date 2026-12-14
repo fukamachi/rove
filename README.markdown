@@ -62,7 +62,7 @@ $ ros install rove
 ;-> × 0) Expect (= A 0) to be true.
 ```
 
-Failed `ok` assertions on a two-argument `equal` / `equalp` / `string=` / `string-equal` / `eql` / `=` also print the first argument as `left:` and the second as `right:` (multi-line strings as a line diff, `--- left` / `+++ right`). Values are printed with `*print-length*` / `*print-level*` limited to `rove/core/diff:*diff-print-length*` / `*diff-print-level*` unless you bind them yourself.
+Failed `ok` assertions on a two-argument `equal` / `equalp` / `string=` / `string-equal` / `eql` / `=` also print the first argument as `left:` and the second as `right:` (multi-line strings as a line diff, `--- left` / `+++ right`, changed lines with 3 lines of context; when too many lines differ, more than `rove/core/diff:*diff-max-cells*` LCS cells, a one-line note instead). Values are printed with `*print-length*` / `*print-level*` limited to `rove/core/diff:*diff-print-length*` / `*diff-print-level*` unless you bind them yourself.
 
 ### ng (form &optional description)
 
