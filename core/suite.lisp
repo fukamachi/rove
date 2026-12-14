@@ -64,7 +64,7 @@
                (when (and warn-on-empty suite)
                  (incf test-count (length (suite-tests suite))))
                (run-suite-tests suite)))
-        (with-context (context :name system-name)
+        (with-context (context :name system-name :kind :system)
           (typecase system
             (asdf:package-inferred-system
              (let ((package (find-package (string-upcase system-name))))

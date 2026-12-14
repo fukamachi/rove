@@ -111,4 +111,9 @@
               (length passed))
       (format stream "  ~D test~:*~P failed.~{~%    - ~A~}~%"
               (length failed)
-              (map 'list #'test-name failed)))))
+              (map 'list (lambda (object)
+                           ;; an assertion outside any test has no name
+                           (if (typep object 'test)
+                               (test-name object)
+                               (assertion-description object)))
+                   failed)))))

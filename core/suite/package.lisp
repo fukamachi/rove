@@ -197,7 +197,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (unless (and (null tests) (or *mark-expr* *shard-count*))
       (suite-begin *stats* suite-name)
       (handler-case
-          (with-context (context :name suite-name)
+          (with-context (context :name suite-name :kind :suite)
             (unwind-protect
                  (progn
                    (when (suite-setup suite)
