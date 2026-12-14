@@ -129,7 +129,7 @@
                  (length (stats-passed-tests stats))
                  (length (stats-pending-tests stats)))))))
 
-(defmacro with-context ((context &key name description) &body body)
+(defmacro with-context ((context &key name description kind) &body body)
   (let ((passedp (gensym "PASSEDP"))
         (test (gensym "TEST")))
     `(let ((,context (new-context *stats* ,name)))
@@ -148,6 +148,7 @@
                                      'failed-test)
                                  :name ,name
                                  :description ,description
+                                 :kind ,kind
                                  :passed (coerce (stats-passed-tests (stats-context *stats*)) 'list)
                                  :failed (coerce (stats-failed-tests (stats-context *stats*)) 'list)
                                  :pending (coerce (stats-pending-tests (stats-context *stats*)) 'list))))
