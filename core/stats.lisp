@@ -148,6 +148,7 @@
                                      'failed-test)
                                  :name ,name
                                  :description ,description
+                                 :plan (stats-plan ,context)
                                  :passed (coerce (stats-passed-tests (stats-context *stats*)) 'list)
                                  :failed (coerce (stats-failed-tests (stats-context *stats*)) 'list)
                                  :pending (coerce (stats-pending-tests (stats-context *stats*)) 'list))))

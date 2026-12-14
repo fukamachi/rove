@@ -89,10 +89,22 @@ nested TESTING blocks stay inside their DEFTEST."
     (mapcar (lambda (group) (cons (car group) (reverse (cdr group))))
             (nreverse groups))))
 
+(defun plan-messages (test)
+  "Plan mismatches in TEST and its nested TESTING blocks, worded as the spec reporter does."
+  (let ((ran (length (children test))))
+    (append (and (test-plan test)
+                 (/= (test-plan test) ran)
+                 (list (format nil "Looks like you planned ~D test~:*~P but ran ~A."
+                               (test-plan test) ran)))
+            (loop for child in (child-tests test)
+                  append (plan-messages child)))))
+
 (defun testcase-status (test)
   (let ((assertions (leaf-assertions test)))
     (cond
-      ((some (lambda (a) (typep a 'failed)) assertions) :failed)
+      ((or (typep test 'failed-test)
+           (some (lambda (a) (typep a 'failed)) assertions))
+       :failed)
       ((and assertions (every (lambda (a) (typep a 'pending)) assertions)) :skipped)
       (t :passed))))
 
@@ -104,7 +116,15 @@ nested TESTING blocks stay inside their DEFTEST."
         (when (assertion-reason assertion)
           (format out "~A~%" (assertion-reason assertion)))
         (when (assertion-diff assertion)
-          (format out "~A~%" (assertion-diff assertion)))))))
+          (format out "~A~%" (assertion-diff assertion)))))
+    (dolist (message (plan-messages test))
+      (format out "~A~%" message))))
+
+(defun failure-message (test)
+  (let ((assertion (find-if (lambda (a) (typep a 'failed)) (leaf-assertions test))))
+    (or (and assertion (assertion-description assertion))
+        (first (plan-messages test))
+        "")))
 
 (defun write-testcase (stream classname test)
   (let ((status (testcase-status test)))
@@ -118,10 +138,9 @@ nested TESTING blocks stay inside their DEFTEST."
       (:skipped
        (format stream ">~%      <skipped/>~%    </testcase>~%"))
       (:failed
-       (let ((first (find-if (lambda (a) (typep a 'failed)) (leaf-assertions test))))
-         (format stream ">~%      <failure message=\"~A\">~A</failure>~%    </testcase>~%"
-                 (xml-escape (assertion-description first))
-                 (xml-escape (failure-text test))))))))
+       (format stream ">~%      <failure message=\"~A\">~A</failure>~%    </testcase>~%"
+               (xml-escape (failure-message test))
+               (xml-escape (failure-text test)))))))
 
 (defun count-status (tests status)
   (count status tests :key #'testcase-status))

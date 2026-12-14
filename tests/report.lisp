@@ -83,8 +83,8 @@ Returns the failed assertions it recorded."
 (deftest junit-file-written-for-any-style
   (let ((xml (run-sample-junit)))
     (ok (search "<?xml" xml))
-    (ok (search "<testsuites name=\"rove\" tests=\"4\" failures=\"2\" skipped=\"1\"" xml))
-    (ok (search "<testsuite name=\"rove/tests/report-sample\" tests=\"4\" failures=\"2\" skipped=\"1\"" xml))
+    (ok (search "<testsuites name=\"rove\" tests=\"6\" failures=\"4\" skipped=\"1\"" xml))
+    (ok (search "<testsuite name=\"rove/tests/report-sample\" tests=\"6\" failures=\"4\" skipped=\"1\"" xml))
     (ok (search "<testcase classname=\"rove/tests/report-sample\" name=\"sample-pass\"" xml))
     (ok (search "name=\"sample-fail\"" xml))
     (ok (search "name=\"sample-nested\"" xml) "nested testing is folded into its deftest")
@@ -94,7 +94,11 @@ Returns the failed assertions it recorded."
     (ok (search "<failure message=\"Expect (EQUAL (LIST 1 2) (LIST 1 3)) to be true.\">" xml))
     (ok (search "expected: (1 2)" xml) "diff is included in the failure body")
     (ok (search "actual:   (1 3)" xml))
-    (ok (search "Expect (= (LENGTH (LIST 1 2)) 3) to be true." xml))))
+    (ok (search "Expect (= (LENGTH (LIST 1 2)) 3) to be true." xml))
+    (ok (search "<failure message=\"Looks like you planned 2 tests but ran 1.\">" xml)
+        "plan mismatch is a failure")
+    (ok (search "<failure message=\"Looks like you planned 3 tests but ran 1.\">" xml)
+        "plan mismatch in nested testing is a failure")))
 
 (deftest junit-style-prints-xml
   (let ((xml (with-output-to-string (*standard-output*)

@@ -17,3 +17,12 @@
 
 (deftest sample-skip
   (skip "not yet"))
+
+(deftest sample-plan
+  (plan 2)
+  (ok (= 1 1)))
+
+(deftest sample-nested-plan
+  (testing "inner"
+    (plan 3)
+    (ok (= 1 1))))

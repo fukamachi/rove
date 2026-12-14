@@ -26,6 +26,7 @@
            #:test
            #:test-name
            #:test-description
+           #:test-plan
            #:passed-tests
            #:failed-tests
            #:pending-tests
@@ -134,6 +135,9 @@
          :reader test-name)
    (description :initarg :description
                 :reader test-description)
+   (plan :initarg :plan
+         :initform nil
+         :reader test-plan)
    (passed :initarg :passed
            :initform nil
            :accessor test-passed-tests)
