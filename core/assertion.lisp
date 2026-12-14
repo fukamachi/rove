@@ -81,7 +81,7 @@
 (defun %okng-record (form result args-symbols args-values steps stacks reason duration desc class-fn positive source-location
                      &key arg-values)
   "ARG-VALUES are the values of FORM's direct arguments, used for the
-expected/actual diff of failed positive comparisons."
+left/right diff of failed positive comparisons."
   (let* ((class (funcall class-fn
                          (if (eq result *fail*)
                              (not positive)

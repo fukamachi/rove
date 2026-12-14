@@ -32,15 +32,15 @@ Returns the failed assertions it recorded."
 
 (deftest value-diff-text
   (let ((diff (format-value-diff "a" "b")))
-    (ok (search "expected: \"a\"" diff))
-    (ok (search "actual:   \"b\"" diff)))
-  (ok (search "expected:" (maybe-value-diff '(equal x y) '("aa" "bb"))))
+    (ok (search "left:  \"a\"" diff))
+    (ok (search "right: \"b\"" diff)))
+  (ok (search "left:" (maybe-value-diff '(equal x y) '("aa" "bb"))))
   (ng (maybe-value-diff '(plusp n) '(1)))
   (ng (maybe-value-diff '(equal x y) '("aa" "bb" "cc"))))
 
 (deftest line-diff-text
   (let ((diff (format-value-diff (format nil "a~%b~%c") (format nil "a~%c~%d"))))
-    (ok (search "--- expected" diff))
+    (ok (search "--- left" diff))
     (ok (search (format nil "~%     a") diff) "common line kept")
     (ok (search (format nil "~%    -b") diff) "removed line marked")
     (ok (search (format nil "~%     c") diff) "line shifted by the removal still matches")
@@ -54,22 +54,22 @@ Returns the failed assertions it recorded."
     (ng (search "..." (format-value-diff (make-list 1000 :initial-element 0) nil)))))
 
 (deftest diff-recorded-on-failed-comparisons
-  (let ((expected "a") (actual "b"))
-    (ok (search "expected: \"a\"" (failed-diff (equal expected actual)))))
+  (let ((left "a") (right "b"))
+    (ok (search "left:  \"a\"" (failed-diff (equal left right)))))
   (let ((list '(1 2)))
-    (ok (search "expected: (2 1)" (failed-diff (equal (reverse list) '(1 2))))
+    (ok (search "left:  (2 1)" (failed-diff (equal (reverse list) '(1 2))))
         "nested call operands get a diff")
-    (ok (search "actual:   3" (failed-diff (= (length list) 3))))
-    (ok (search "expected: (1 2)" (failed-diff (equal (list 1 2) (list 1 3))))
+    (ok (search "right: 3" (failed-diff (= (length list) 3))))
+    (ok (search "left:  (1 2)" (failed-diff (equal (list 1 2) (list 1 3))))
         "both operands nested")))
 
 (deftest diff-not-recorded-when-meaningless
   (ng (failed-diff (plusp -1)) "not a comparison")
   (let ((failed (record-under-fresh-stats (lambda () (ng (equal "same" "same"))))))
-    (ng (assertion-diff (first failed)) "negative assertions carry no expected/actual"))
+    (ng (assertion-diff (first failed)) "negative assertions carry no left/right"))
   (let ((failed (record-under-fresh-stats
                  (lambda () (let ((*debug-on-error* nil)) (ok (equal (error "boom") 1)))))))
-    (ng (assertion-diff (first failed)) "errors carry no expected/actual")))
+    (ng (assertion-diff (first failed)) "errors carry no left/right")))
 
 (defun run-sample-junit ()
   (let ((path (merge-pathnames (format nil "rove-junit-~D.xml" (get-universal-time))
@@ -92,8 +92,8 @@ Returns the failed assertions it recorded."
     (ng (search "name=\"rove/tests/report-sample\" time" xml) "suite is not reported as a testcase")
     (ok (search "<skipped/>" xml))
     (ok (search "<failure message=\"Expect (EQUAL (LIST 1 2) (LIST 1 3)) to be true.\">" xml))
-    (ok (search "expected: (1 2)" xml) "diff is included in the failure body")
-    (ok (search "actual:   (1 3)" xml))
+    (ok (search "left:  (1 2)" xml) "diff is included in the failure body")
+    (ok (search "right: (1 3)" xml))
     (ok (search "Expect (= (LENGTH (LIST 1 2)) 3) to be true." xml))
     (ok (search "<failure message=\"Looks like you planned 2 tests but ran 1.\">" xml)
         "plan mismatch is a failure")
