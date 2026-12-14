@@ -9,13 +9,14 @@
                 #:failed-assertion
                 #:quit-early)
   (:import-from #:rove/core/result
-                #:passed-assertion
-                #:assertion-description
-                #:*suppress-assertion-printing*)
+                #:test-definition
+                #:definition-name
+                #:definition-timeout
+                #:find-test-definition)
   (:import-from #:dissect
                 #:stack)
   (:import-from #:rove/core/marks
-                #:set-test-marks)
+                #:normalize-marks)
   (:import-from #:bordeaux-threads)
   (:export #:deftest
            #:testing
@@ -34,12 +35,19 @@
 (defvar *default-test-timeout* nil
   "Default per-test timeout in seconds. NIL means no timeout.")
 
-(defun test-timeout (name)
-  (or (get name 'rove-timeout) *default-test-timeout*))
+(defun make-test-definition (name marks timeout)
+  (check-type timeout timeout-seconds)
+  (make-instance 'test-definition
+                 :name name
+                 :marks (normalize-marks marks)
+                 :timeout timeout))
 
-(defun set-test-timeout (name seconds)
-  (check-type seconds timeout-seconds)
-  (setf (get name 'rove-timeout) seconds))
+(defun test-timeout (name)
+  (let ((definition (find-test-definition name)))
+    (or (if definition
+            (definition-timeout definition)
+            (get name 'rove-timeout))
+        *default-test-timeout*)))
 
 (defun call-with-test-timeout (seconds thunk)
   (if seconds
@@ -57,10 +65,11 @@
           nil))
       (funcall thunk)))
 
-(defun call-with-testing-with-options (desc name function &optional timeout)
+(defun call-with-testing-with-options (desc name function &optional timeout definition)
   (test-begin *stats* desc)
   (unwind-protect
-       (with-context (context :name (or name desc) :description desc)
+       (with-context (context :name (or name desc) :description desc
+                              :definition definition)
          (if *debug-on-error*
              (call-with-test-timeout timeout function)
              (block nil
@@ -93,22 +102,20 @@
           name-and-options
           (list name-and-options))
     (check-type compile-at (member :run-time :definition-time))
-    (let ((test-name (let ((*print-case* :downcase))
-                       (princ-to-string name))))
-      `(progn
-         (set-test-marks ',name ',marks)
-         (set-test-timeout ',name ,timeout)
+    (let ((description (let ((*print-case* :downcase))
+                         (princ-to-string name)))
+          (definition (gensym "DEFINITION")))
+      `(let ((,definition (make-test-definition ',name ',marks ,timeout)))
          (set-test ',name
-                   ,(if (eq compile-at :run-time)
-                      `(lambda ()
-                         (funcall (compile nil '(lambda ()
-                                                  (with-testing-with-options ,test-name
-                                                      (:name ',name :timeout (test-timeout ',name))
-                                                    ,@body)))))
-                      `(lambda ()
-                         (with-testing-with-options ,test-name
-                             (:name ',name :timeout (test-timeout ',name))
-                           ,@body))))))))
+                   (lambda ()
+                     (call-with-testing-with-options
+                      ,description (definition-name ,definition)
+                      ,(if (eq compile-at :run-time)
+                           `(compile nil '(lambda () ,@body))
+                           `(lambda () ,@body))
+                      (test-timeout ',name)
+                      ,definition))
+                   ,definition)))))
 
 (defmacro testing (desc &body body)
   `(with-testing-with-options ,desc () ,@body))
@@ -116,31 +123,14 @@
 (defmacro failing (desc &body body)
   "Execute BODY expecting all assertions to fail. If any assertion passes,
    the failing block itself is marked as failed."
-  (let ((context (gensym "CONTEXT"))
-        (unexpected-passes (gensym "UNEXPECTED-PASSES")))
+  (let ((context (gensym "CONTEXT")))
     `(progn
        (test-begin *stats* ,desc)
        (unwind-protect
-            (with-context (,context :name ,desc :description ,desc)
+            (with-context (,context :name ,desc :description ,desc
+                                    :expect-failure t)
               ,@body
-              ;; Collect unexpected passes
-              (let ((,unexpected-passes (coerce (stats-passed-tests ,context) 'list)))
-                ;; Clear the context stats - we'll handle reporting differently
-                (setf (slot-value ,context 'rove/core/stats::passed)
-                      (make-array 0 :adjustable t :fill-pointer 0))
-                (setf (slot-value ,context 'rove/core/stats::failed)
-                      (make-array 0 :adjustable t :fill-pointer 0))
-                ;; Change unexpected passes to failures and record them
-                (let ((*suppress-assertion-printing* t))
-                  (dolist (assertion ,unexpected-passes)
-                    ;; Change class from passed-assertion to failed-assertion
-                    (change-class assertion 'failed-assertion)
-                    ;; Update description
-                    (setf (slot-value assertion 'rove/core/result::desc)
-                          (format nil "Expected to fail: ~A"
-                                  (assertion-description assertion)))
-                    ;; Record in parent context as a failure
-                    (record *stats* assertion)))))
+              (rove/core/stats::finish-failing ,context))
          (test-finish *stats* ,desc)))))
 
 (defmacro setup (&body body)

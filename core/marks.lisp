@@ -1,8 +1,12 @@
 (in-package #:cl-user)
 (defpackage #:rove/core/marks
   (:use #:cl)
+  (:import-from #:rove/core/result
+                #:find-test-definition
+                #:definition-marks)
   (:export #:*mark-expr*
            #:normalize-mark
+           #:normalize-marks
            #:normalize-mark-expr
            #:test-marks
            #:set-test-marks
@@ -23,13 +27,21 @@
 
 (defun test-marks (name)
   (check-type name symbol)
-  (get name 'rove-marks))
+  (let ((definition (find-test-definition name)))
+    (if definition
+        (definition-marks definition)
+        (get name 'rove-marks))))
+
+(defun normalize-marks (marks)
+  (mapcar #'normalize-mark (if (listp marks) marks (list marks))))
 
 (defun set-test-marks (name marks)
   (check-type name symbol)
-  (setf (get name 'rove-marks)
-        (mapcar #'normalize-mark (if (listp marks) marks (list marks))))
-  (test-marks name))
+  (let ((definition (find-test-definition name))
+        (marks (normalize-marks marks)))
+    (if definition
+        (rove/core/result::set-definition-marks marks definition)
+        (setf (get name 'rove-marks) marks))))
 
 (defun normalize-mark-expr (expr)
   "Validate EXPR and return it with marks as keywords and operators as AND / OR / NOT.

@@ -68,7 +68,7 @@
                       (loop for test in failed-tests
                             append (assertions test)))))
               (let ((*print-circle* t)
-                    (*print-assertion* t))
+                    (*print-assertion* :captures))
                 (loop for i from 0
                       for f in failed-tests
                       do (fresh-line stream)

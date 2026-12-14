@@ -46,63 +46,68 @@
       (list form)))
 
 (defparameter *fail* '#:interrupt-with-error)
-(defmacro form-inspect (form &environment env)
-  (let ((args-symbols (gensym "ARGS-SYMBOLS"))
-        (args-values (gensym "ARGS-VALUES"))
-        (result (gensym "RESULT"))
-        (res (gensym))
-        (symbs (gensym))
-        (vals (gensym)))
-    (if (and (consp form)
-             (symbolp (first form))
-             (not (special-operator-p (first form)))
-             (not (macro-function (first form) env)))
-        `(let* (,args-symbols
-                ,args-values
-                (,result
-                  (list
-                   ,@(loop for f in (rest form)
-                           collect
-                           `(multiple-value-bind (,res ,symbs ,vals)
-                                (form-inspect ,f)
-                              (setf ,args-symbols (append ,args-symbols ,symbs (list ',f)))
-                              (setf ,args-values (append ,args-values ,vals (list ,res)))
-                              ,res)))))
-           (values (if (find *fail* ,result :test 'eq)
-                       *fail*
-                       (apply #',(first form) ,result))
-                   ,args-symbols
-                   ,args-values))
-        `(values ,form nil nil))))
+(defmacro form-inspect (form arguments &environment env)
+  (if (and (consp form)
+           (symbolp (first form))
+           (not (special-operator-p (first form)))
+           (not (macro-function (first form) env)))
+      (let ((result (gensym "RESULT")))
+        `(let ((,result
+                 (list ,@(loop for arg in (rest form)
+                               collect `(let ((value (form-inspect ,arg ,arguments)))
+                                          (push (cons ',arg value) ,arguments)
+                                          value)))))
+           (if (find *fail* ,result :test 'eq)
+               *fail*
+               (apply #',(first form) ,result))))
+      form))
 
-(defun %okng-record (form result args-symbols args-values steps stacks reason duration desc class-fn positive source-location)
-  (let ((assertion
-          (make-instance (funcall class-fn
-                                  (if (eq result *fail*)
-                                      (not positive)
-                                      (not (null result)))
-                                  reason)
-                         :form form
-                         :steps steps
-                         :args args-symbols
-                         :values args-values
-                         :reason reason
-                         :desc desc
-                         :duration duration
-                         :stacks stacks
-                         :labels (and *stats*
-                                      (stats-context-labels *stats*))
-                         :negative (not positive)
-                         :source-location source-location)))
+(defun capture-value (value)
+  (handler-case
+      (let ((*package* (find-package :cl-user))
+            (*print-circle* t)
+            (*print-pretty* t)
+            (*print-length* nil)
+            (*print-level* nil)
+            (*print-lines* nil))
+        (format nil "~W" value))
+    (error () "<could not be printed>")))
+
+(defun capture-arguments (arguments)
+  (loop for (form . value) in arguments
+        unless (constantp form)
+          collect (cons form (capture-value value))))
+
+(defun capture-assertion-p (class context)
+  (or (subtypep class 'failed-assertion)
+      (and (rove/core/stats::stats-expect-failure-p context)
+           (subtypep class 'passed-assertion))))
+
+(defun %okng-record (form result arguments steps stacks reason duration desc class-fn positive source-location)
+  (let* ((class (funcall class-fn
+                         (if (eq result *fail*)
+                             (not positive)
+                             (not (null result)))
+                         reason))
+         (assertion
+           (make-instance class
+                          :form form
+                          :steps steps
+                          :args (unless reason (mapcar #'car arguments))
+                          :values (unless reason (mapcar #'cdr arguments))
+                          :captures (when (and *stats*
+                                               (capture-assertion-p class (stats-context *stats*)))
+                                      (capture-arguments arguments))
+                          :reason reason
+                          :desc desc
+                          :duration duration
+                          :stacks stacks
+                          :labels (and *stats*
+                                       (stats-context-labels *stats*))
+                          :negative (not positive)
+                          :source-location source-location)))
     (record *stats* assertion)
     result))
-
-(defun record-error (form steps reason duration description class-fn positive source-location)
-  (%okng-record form *fail* nil nil steps (dissect:stack) reason duration description class-fn positive source-location))
-
-(defun calc-duration (start)
-  (truncate (- (get-internal-real-time) start)
-            (/ internal-time-units-per-second 1000)))
 
 (defun debug-on-error-p ()
   (or *debug-on-error*
@@ -120,8 +125,7 @@
          (form (gensym "FORM"))
          (expanded-form (first form-steps))
          (result (gensym "RESULT"))
-         (args-symbols (gensym "ARGS-SYMBOLS"))
-         (args-values (gensym "ARGS-VALUES"))
+         (arguments (gensym "ARGUMENTS"))
          (steps (gensym "STEPS"))
          (e (gensym "E"))
          (start (gensym "START"))
@@ -130,6 +134,7 @@
          (file (source-filename)))
     `(let* ((,start (get-internal-real-time))
             (,form ',expanded-form)
+            (,arguments nil)
             (,steps ',(reverse form-steps))
             (,source-location
               #-sbcl nil
@@ -140,17 +145,18 @@
        (block ,block-label
          (handler-bind
              ((error (lambda (,e)
-                       (record-error ,form ,steps ,e (calc-duration ,start) ,desc ,class-fn ,positive ,source-location)
+                       (%okng-record ,form *fail* (reverse ,arguments) ,steps
+                                     (dissect:stack) ,e (rove/core/stats::calc-duration ,start)
+                                     ,desc ,class-fn ,positive ,source-location)
                        (unless (debug-on-error-p)
                          (return-from ,block-label *fail*)))))
-           (multiple-value-bind (,result ,args-symbols ,args-values)
-               (form-inspect ,expanded-form)
+           (let ((,result (form-inspect ,expanded-form ,arguments)))
              (%okng-record ,form
-                           ,result ,args-symbols ,args-values
+                           ,result (reverse ,arguments)
                            ,steps
                            nil
                            nil
-                           (calc-duration ,start)
+                           (rove/core/stats::calc-duration ,start)
                            ,desc
                            ,class-fn
                            ,positive

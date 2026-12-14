@@ -40,6 +40,9 @@
             :accessor stats-pending-tests)
    (results :initform '()
             :accessor stats-results)
+   (expect-failure :initarg :expect-failure
+                   :initform nil
+                   :reader stats-expect-failure-p)
    (plan :initarg :plan
          :initform nil
          :accessor stats-plan)
@@ -88,8 +91,8 @@
        (length (stats-passed-tests context))
        (length (stats-pending-tests context)))))
 
-(defun new-context (stats test-name)
-  (let ((context (make-instance 'stats :name test-name)))
+(defun new-context (stats test-name &optional expect-failure)
+  (let ((context (make-instance 'stats :name test-name :expect-failure expect-failure)))
     (push context (slot-value stats 'contexts))
     context))
 
@@ -129,31 +132,50 @@
                  (length (stats-passed-tests stats))
                  (length (stats-pending-tests stats)))))))
 
-(defmacro with-context ((context &key name description kind) &body body)
-  (let ((passedp (gensym "PASSEDP"))
-        (test (gensym "TEST")))
-    `(let ((,context (new-context *stats* ,name)))
+(defun calc-duration (start)
+  (truncate (- (get-internal-real-time) start)
+            (/ internal-time-units-per-second 1000)))
+
+(defun finish-context (stats name description definition kind duration)
+  (let* ((context (stats-context stats))
+         (test (make-instance (if (passedp context) 'passed-test 'failed-test)
+                              :name name
+                              :description description
+                              :definition definition
+                               :kind kind
+                              :duration duration
+                              :results (reverse (stats-results context))
+                              :passed (passed-tests context)
+                              :failed (failed-tests context)
+                              :pending (pending-tests context))))
+    (leave-context stats)
+    (record stats test)))
+
+(defmacro with-context ((context &key name description definition kind expect-failure) &body body)
+  (let ((start (gensym "START")))
+    `(let ((,start (get-internal-real-time))
+           (,context (new-context *stats* ,name ,expect-failure)))
        (declare (ignorable ,context))
        (unwind-protect (progn ,@body)
-         (let* ((,context (stats-context *stats*))
-                (,passedp (and (= 0 (length (stats-failed-tests ,context)))
-                               (or (null (stats-plan ,context))
-                                   (= (stats-plan ,context)
-                                      (+ (length (stats-failed-tests ,context))
-                                         (length (stats-passed-tests ,context))
-                                         (length (stats-pending-tests ,context)))))))
-                (,test
-                  (make-instance (if ,passedp
-                                     'passed-test
-                                     'failed-test)
-                                 :name ,name
-                                 :description ,description
-                                 :kind ,kind
-                                 :passed (coerce (stats-passed-tests (stats-context *stats*)) 'list)
-                                 :failed (coerce (stats-failed-tests (stats-context *stats*)) 'list)
-                                 :pending (coerce (stats-pending-tests (stats-context *stats*)) 'list))))
-           (leave-context *stats*)
-           (record *stats* ,test))))))
+         (finish-context *stats* ,name ,description ,definition ,kind
+                         (calc-duration ,start))))))
+
+(defun finish-failing (context)
+  (let ((unexpected-passes (passed-tests context))
+        (results (remove-if (lambda (result) (typep result 'failed))
+                            (stats-results context)))
+        (*suppress-assertion-printing* t))
+    (setf (stats-passed-tests context) (make-array 0 :adjustable t :fill-pointer 0)
+          (stats-failed-tests context) (make-array 0 :adjustable t :fill-pointer 0)
+          (stats-results context) (remove-if-not (lambda (result) (typep result 'pending))
+                                                 results))
+    (dolist (assertion unexpected-passes)
+      (change-class assertion 'failed-assertion)
+      (setf (slot-value assertion 'rove/core/result::desc)
+            (format nil "Expected to fail: ~A" (assertion-description assertion)))
+      (record *stats* assertion))
+    (setf (stats-results context) results)
+    nil))
 
 (defgeneric suite-begin (stats suite-name)
   (:method (stats suite-name)
