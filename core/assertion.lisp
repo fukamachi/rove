@@ -62,27 +62,6 @@
                (apply #',(first form) ,result))))
       form))
 
-(defun capture-value (value)
-  (handler-case
-      (let ((*package* (find-package :cl-user))
-            (*print-circle* t)
-            (*print-pretty* t)
-            (*print-length* nil)
-            (*print-level* nil)
-            (*print-lines* nil))
-        (format nil "~W" value))
-    (error () "<could not be printed>")))
-
-(defun capture-arguments (arguments)
-  (loop for (form . value) in arguments
-        unless (constantp form)
-          collect (cons form (capture-value value))))
-
-(defun capture-assertion-p (class context)
-  (or (subtypep class 'failed-assertion)
-      (and (rove/core/stats::stats-expect-failure-p context)
-           (subtypep class 'passed-assertion))))
-
 (defun %okng-record (form result arguments steps stacks reason duration desc class-fn positive source-location)
   (let* ((class (funcall class-fn
                          (if (eq result *fail*)
@@ -96,8 +75,8 @@
                           :args (unless reason (mapcar #'car arguments))
                           :values (unless reason (mapcar #'cdr arguments))
                           :captures (when (and *stats*
-                                               (capture-assertion-p class (stats-context *stats*)))
-                                      (capture-arguments arguments))
+                                               (rove/core/stats::capture-assertion-p class (stats-context *stats*)))
+                                      (rove/core/stats::capture-arguments arguments))
                           :reason reason
                           :desc desc
                           :duration duration

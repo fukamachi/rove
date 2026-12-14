@@ -66,7 +66,8 @@
            :reader assertion-values)
    (captures :initarg :captures
              :initform nil
-             :reader assertion-captures)
+             :reader assertion-captures
+             :writer (setf stored-assertion-captures))
    (reason :initarg :reason
            :initform nil
            :reader assertion-reason)

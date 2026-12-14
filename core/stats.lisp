@@ -99,6 +99,27 @@
 (defun leave-context (stats)
   (pop (slot-value stats 'contexts)))
 
+(defun capture-value (value)
+  (handler-case
+      (let ((*package* (find-package :cl-user))
+            (*print-circle* t)
+            (*print-pretty* t)
+            (*print-length* nil)
+            (*print-level* nil)
+            (*print-lines* nil))
+        (format nil "~W" value))
+    (error () "<could not be printed>")))
+
+(defun capture-arguments (arguments)
+  (loop for (form . value) in arguments
+        unless (constantp form)
+          collect (cons form (capture-value value))))
+
+(defun capture-assertion-p (class context)
+  (or (subtypep class 'failed-assertion)
+      (and (stats-expect-failure-p context)
+           (subtypep class 'passed-assertion))))
+
 (defgeneric record (stats object)
   (:method ((stats stats) (object passed))
     (vector-push-extend object (stats-passed-tests (stats-context stats)))
@@ -111,6 +132,15 @@
     (push object (stats-results (stats-context stats))))
   (:method ((stats null) object)
     (declare (ignore object))))
+
+(defmethod record :before ((stats stats) (assertion assertion))
+  (when (and (null (assertion-captures assertion))
+             (assertion-args assertion)
+             (capture-assertion-p (class-of assertion) (stats-context stats)))
+    (setf (rove/core/result::stored-assertion-captures assertion)
+          (capture-arguments (mapcar #'cons
+                                    (assertion-args assertion)
+                                    (assertion-values assertion))))))
 
 (defun plan (count)
   (check-type count integer)

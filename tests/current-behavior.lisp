@@ -130,6 +130,36 @@ Summary:
         (asdf:clear-system bad)
         (uiop:delete-directory-tree directory :validate t)))))
 
+(deftest custom-assertion-details
+  (uiop:with-temporary-file (:pathname marker :prefix "rove-custom-")
+    (let ((directory (uiop:ensure-directory-pathname
+                      (make-pathname :type nil :defaults marker)))
+          (rove/core/suite/file::*file-package* (make-hash-table :test 'equal))
+          (rove/core/suite/package::*package-suites* (make-hash-table :test 'eq))
+          (name "rove-behavior-custom"))
+      (ensure-directories-exist directory)
+      (unwind-protect
+           (progn
+             (write-fixture directory name
+                            "(deftest sample
+                               (rove/stats:record rove/stats:*stats*
+                                 (make-instance 'failed-assertion
+                                   :form '(null x) :steps '((null x))
+                                   :args '(x) :values '((1 2 3))))
+                               (failing \"expected failure\"
+                                 (rove/stats:record rove/stats:*stats*
+                                   (make-instance 'passed-assertion
+                                     :form '(identity y) :steps '((identity y))
+                                     :args '(y) :values '((4 5))))))")
+             (asdf:load-system name)
+             (let ((sample (find-symbol "SAMPLE" (string-upcase name))))
+               (dolist (style '(:spec :dot))
+                 (let ((output (reporter-output sample style)))
+                   (ok (search "X = (1 2 3)" output) (string style))
+                   (ok (search "Y = (4 5)" output) (string style))))))
+        (asdf:clear-system name)
+        (uiop:delete-directory-tree directory :validate t)))))
+
 (defvar *fixture-stats*)
 
 (defun run-failing-fixture (body)
