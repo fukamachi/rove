@@ -12,6 +12,7 @@
   :depends-on ("rove"
                "rove/tests/main"
                "rove/tests/marks"
+               "rove/tests/no-suite-warning"
                "rove/tests/summary"
                "rove/tests/current-behavior"
                "rove/tests/model")
