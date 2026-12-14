@@ -55,4 +55,5 @@
 (defun run-all-tests ()
   (testing-returns-the-body-result)
   (system-packages-finds-a-package-recorded-under-its-fasl)
-  (assert (rove:run :rove/tests/marks)))
+  (assert (rove:run :rove/tests/marks))
+  (assert (rove:run :rove/tests/no-suite-warning)))
