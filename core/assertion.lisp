@@ -4,6 +4,14 @@
         #:rove/core/stats
         #:rove/core/result)
   (:shadow #:continue)
+  (:import-from #:rove/core/snapshot
+                #:matches
+                #:*update-snapshots*
+                #:snapshot-text
+                #:snapshot-diagnostic
+                #:compiled-snapshot-source
+                #:make-snapshot-check
+                #:remember-snapshot)
   (:import-from #:dissect
                 #:stack)
   (:export #:*debug-on-error*
@@ -14,6 +22,8 @@
            #:assert-ng
            #:signals
            #:outputs
+           #:matches
+           #:*update-snapshots*
            #:expands
            #:pass
            #:fail
@@ -62,12 +72,20 @@
                (apply #',(first form) ,result))))
       form))
 
-(defun %okng-record (form result arguments steps stacks reason duration desc class-fn positive source-location)
-  (let* ((class (funcall class-fn
-                         (if (eq result *fail*)
-                             (not positive)
-                             (not (null result)))
-                         reason))
+(setf (get 'matches 'assertion) t)
+
+(defmethod form-description ((function (eql 'matches)) args values &key negative)
+  (declare (ignore values))
+  (format nil "Expect ~W~:[~; not~] to match its snapshot." (first args) negative))
+
+(defun %okng-record (form result arguments steps stacks reason duration desc class-fn positive source-location
+                     &optional forced-class snapshot)
+  (let* ((class (or forced-class
+                    (funcall class-fn
+                             (if (eq result *fail*)
+                                 (not positive)
+                                 (not (null result)))
+                             reason)))
          (assertion
            (make-instance class
                           :form form
@@ -85,7 +103,10 @@
                                        (stats-context-labels *stats*))
                           :negative (not positive)
                           :source-location source-location)))
-    (record *stats* assertion)
+    (when snapshot
+      (remember-snapshot *stats* snapshot assertion))
+    (let ((*suppress-assertion-printing* (or snapshot *suppress-assertion-printing*)))
+      (record *stats* assertion))
     result))
 
 (defun debug-on-error-p ()
@@ -98,6 +119,29 @@
   (let ((sb-source (sb-c::make-definition-source-location)))
     (and sb-source
          (sb-c:definition-source-location-namestring sb-source))))
+
+(defun record-snapshot (form value expected package steps start desc class-fn positive location source)
+  (multiple-value-bind (actual problem) (snapshot-text value package)
+    (let* ((matches-p (and (null problem) (string= expected actual)))
+           (updating (and positive *stats* (stats-snapshot-run *stats*)))
+           (snapshot (when (and updating source location
+                                (plusp (second location)) (<= 0 (third location)))
+                       (make-snapshot-check :source source :location location :package package
+                                            :actual actual :expected expected :problem problem
+                                            :desc desc)))
+           (problem (or problem
+                        (when (and updating (not matches-p) (null snapshot))
+                          "Snapshot updates require a source location from SBCL compile-file.")))
+           (diagnostic (when (and (null snapshot)
+                                  (or problem (if positive (not matches-p) matches-p)))
+                         (snapshot-diagnostic expected actual positive problem desc))))
+      (%okng-record form matches-p nil steps nil nil
+                    (rove/core/stats::calc-duration start)
+                    (or diagnostic desc)
+                    class-fn positive location
+                    (cond (snapshot 'rove/core/result::provisional-assertion)
+                          (problem 'failed-assertion))
+                    snapshot))))
 
 (defmacro %okng (form desc class-fn positive)
   (let* ((form-steps (form-steps form))
@@ -129,17 +173,24 @@
                                      ,desc ,class-fn ,positive ,source-location)
                        (unless (debug-on-error-p)
                          (return-from ,block-label *fail*)))))
-           (let ((,result (form-inspect ,expanded-form ,arguments)))
-             (%okng-record ,form
-                           ,result (reverse ,arguments)
-                           ,steps
-                           nil
-                           nil
-                           (rove/core/stats::calc-duration ,start)
-                           ,desc
-                           ,class-fn
-                           ,positive
-                           ,source-location)))))))
+           ,(if (and (consp expanded-form) (eq (first expanded-form) 'matches))
+                (destructuring-bind (value literal) (rest expanded-form)
+                  (check-type literal string)
+                  `(record-snapshot ,form ,value ,literal
+                                    (find-package ,(package-name *package*))
+                                    ,steps ,start ,desc ,class-fn ,positive ,source-location
+                                    ',(when positive (compiled-snapshot-source))))
+                `(let ((,result (form-inspect ,expanded-form ,arguments)))
+                   (%okng-record ,form
+                                 ,result (reverse ,arguments)
+                                 ,steps
+                                 nil
+                                 nil
+                                 (rove/core/stats::calc-duration ,start)
+                                 ,desc
+                                 ,class-fn
+                                 ,positive
+                                 ,source-location))))))))
 
 (defun ok-assertion-class (result error)
   (declare (ignore error))

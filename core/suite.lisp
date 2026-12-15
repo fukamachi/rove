@@ -17,6 +17,8 @@
                 #:find-suite
                 #:*before-test-hooks*
                 #:*after-test-hooks*)
+  (:import-from #:rove/core/snapshot
+                #:finish-snapshots)
   (:import-from #:rove/core/suite/file
                 #:system-packages)
   (:export #:run-suite-tests
@@ -100,6 +102,7 @@
       (quit-early ()
         (format *error-output* "~&Failed test, with the abort option enabled. ~%")))
 
+    (finish-snapshots *stats*)
     (summarize *stats*)
 
     (setf *last-suite-report* (stats-results *stats*))

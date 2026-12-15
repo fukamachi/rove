@@ -78,6 +78,8 @@ exec ros -Q -- $0 "$@"
         do (case-equal option
              (("-r" "--reporter")
               (setf rove:*default-reporter* (intern (string-upcase (pop argv)) :keyword)))
+             (("--update-snapshots")
+              (setf rove:*update-snapshots* t))
              (("--disable-colors")
               (setf rove:*enable-colors* nil))
              (otherwise
@@ -89,6 +91,7 @@ exec ros -Q -- $0 "$@"
 Options:
     -r, --reporter REPORTER-NAME    Reporter style (one of \"spec\", \"dot\", or \"none\")
     --disable-colors                Turn off colors
+    --update-snapshots              Rewrite differing inline snapshot literals
 "))
 
 #+sbcl
@@ -118,7 +121,8 @@ Options:
 
 (defun main (&rest argv)
   (with-handle-interrupt
-    (let* ((target-files (parse-argv argv))
+    (let* ((rove:*update-snapshots* rove:*update-snapshots*)
+           (target-files (parse-argv argv))
            (target (first target-files)))
       (unless target
         (print-usage)

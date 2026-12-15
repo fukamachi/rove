@@ -5,6 +5,8 @@
         #:rove/core/result
         #:rove/misc/stream
         #:rove/misc/color)
+  (:import-from #:rove/core/snapshot
+                #:snapshot-failure-p)
   (:export #:format-failure-tests))
 (in-package #:rove/utils/reporter)
 
@@ -36,6 +38,13 @@
         (ecase type
           (:file (print-source-location-as-file-path stream file line col))
           (:github (print-source-location-as-github-url stream file line)))))))
+
+(defun print-failure-description (stream assertion)
+  (let ((description (color-text :white (assertion-description assertion))))
+    (if (snapshot-failure-p assertion)
+        (with-indent (stream (- (stream-indent-level stream)))
+          (princ description stream))
+        (princ description stream))))
 
 (defun format-failure-tests (stream passed-tests failed-tests pending-tests)
   (fresh-line stream)
@@ -91,10 +100,7 @@
                          (when (assertion-labels f)
                            (with-indent (stream (+ (length (write-to-string i)) 2))
                              (fresh-line stream)
-                             (princ
-                              (color-text :white
-                                          (assertion-description f))
-                              stream)
+                             (print-failure-description stream f)
                              (with-indent (stream +4)
                                (print-source-location stream f
                                                       :type

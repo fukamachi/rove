@@ -16,6 +16,8 @@
                 #:initialize
                 #:summarize
                 #:toplevel-stats-p)
+  (:import-from #:rove/core/snapshot
+                #:finish-snapshots)
   (:import-from #:rove/core/assertion
                 #:quit-early)
   (:import-from #:rove/core/result
@@ -216,6 +218,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
         (quit-early ()))
       (suite-finish *stats* suite-name))
     (when (toplevel-stats-p *stats*)
+      (finish-snapshots *stats*)
       (summarize *stats*))
     (values (passedp *stats*)
             (stats-results *stats*))))

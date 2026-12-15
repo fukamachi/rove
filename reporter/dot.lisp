@@ -11,7 +11,7 @@
 
 (defclass dot-reporter (reporter) ())
 
-(defmethod record :after ((reporter dot-reporter) (object passed-assertion))
+(defmethod report-resolved-snapshot ((reporter dot-reporter) (object passed-assertion))
   (let ((stream (reporter-stream reporter))
         (color
           (if (and (assertion-duration object)
@@ -20,9 +20,16 @@
               :gray)))
     (princ (color-text color ".") stream)))
 
-(defmethod record :after ((reporter dot-reporter) (object failed-assertion))
+(defmethod report-resolved-snapshot ((reporter dot-reporter) (object failed-assertion))
   (let ((stream (reporter-stream reporter)))
     (princ (color-text :red ".") stream)))
+
+(defmethod record :after ((reporter dot-reporter) (object passed-assertion))
+  (unless (typep object 'rove/core/result::provisional-assertion)
+    (report-resolved-snapshot reporter object)))
+
+(defmethod record :after ((reporter dot-reporter) (object failed-assertion))
+  (report-resolved-snapshot reporter object))
 
 (defmethod record :after ((reporter dot-reporter) (object pending-assertion))
   (let ((stream (reporter-stream reporter)))

@@ -173,6 +173,12 @@
    (definition :initarg :definition
                :initform nil
                :reader test-definition)
+   (plan :initarg :plan
+         :initform nil
+         :reader test-plan)
+   (deferred-failing :initarg :deferred-failing
+                     :initform nil
+                     :reader test-deferred-failing-p)
    (duration :initarg :duration
              :initform 0
              :reader test-duration)
@@ -211,6 +217,7 @@
     (test-pending-tests object)))
 
 (defclass passed-assertion (assertion passed) ())
+(defclass provisional-assertion (passed-assertion) ())
 (defclass failed-assertion (assertion failed) ())
 (defclass pending-assertion (assertion pending) ())
 

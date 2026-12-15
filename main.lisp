@@ -16,7 +16,14 @@
                 #:*mark-expr*
                 #:normalize-mark-expr)
   (:import-from #:rove/core/stats
+                #:*stats*
+                #:stats-results
+                #:summarize
                 #:plan)
+  (:import-from #:rove/core/snapshot
+                #:begin-snapshot-run
+                #:finish-snapshots
+                #:snapshot-failure-p)
   (:import-from #:rove/misc/color
                 #:*enable-colors*)
   (:import-from #:rove/reporter/spec
@@ -71,9 +78,13 @@
 (defmethod run-test (test-name &key (style :spec))
   (let ((test (ensure-test test-name)))
     (with-reporter style
+      (begin-snapshot-run *stats*)
       (let ((result (testing nil
                       (funcall test))))
-        (values (passedp rove/core/stats:*stats*)
+        (finish-snapshots *stats*)
+        (when (some #'snapshot-failure-p (stats-results *stats*))
+          (summarize *stats*))
+        (values (passedp *stats*)
                 result)))))
 
 (defmethod run-tests (test-names &key (style :spec))
@@ -84,6 +95,7 @@
 (defgeneric run-suite (suite &key style)
   (:method (suite &key (style :spec))
     (with-reporter style
+      (begin-snapshot-run *stats*)
       (run-suite-tests suite))))
 
 (defmethod run (target &key (style *default-reporter*) (env *default-env*)
@@ -94,6 +106,7 @@
         (*shard-count* shards))
     (with-local-envs env
       (with-reporter style
+        (begin-snapshot-run *stats*)
         (run-system-tests target)))))
 
 (defun compile-wild-card (pattern)
