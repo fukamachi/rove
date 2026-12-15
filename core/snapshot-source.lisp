@@ -7,8 +7,16 @@
   (:import-from #:uiop)
   (:import-from #:bordeaux-threads)
   (:export #:compiled-snapshot-source
-           #:rewrite-snapshot-file))
+           #:rewrite-snapshot-file
+           #:snapshot-form-text))
 (in-package #:rove/core/snapshot-source)
+
+(defun snapshot-form-text (form package)
+  (with-standard-io-syntax
+    (let ((*package* package)
+          (*print-readably* nil)
+          (*print-circle* t))
+      (prin1-to-string form))))
 
 #+sbcl
 (progn
@@ -59,40 +67,44 @@
         (read stream)
         found)))
 
-  (defun literal-bounds (stream line column package expected ok matches)
+  (defun skip-source-comments (stream)
+    (loop for char = (peek-char t stream)
+          do (case char
+               (#\;
+                (funcall (get-macro-character char) stream (read-char stream)))
+               (#\#
+                (let ((position (file-position stream)))
+                  (read-char stream)
+                  (unless (eql (peek-char nil stream) #\|)
+                    (file-position stream position)
+                    (return))
+                  (funcall (get-dispatch-macro-character #\# #\|)
+                           stream (read-char stream) nil)))
+               (otherwise (return)))))
+
+  (defun literal-bounds (stream line column package expected ok predicate index matches)
     (with-standard-io-syntax
       (let ((*package* package)
-            (*readtable* (copy-readtable nil))
-            (*read-eval* nil)
-            (opening (gensym "OPENING"))
-            (list-reader (get-macro-character #\())
-            (string-reader (get-macro-character #\"))
-            start end literal)
+            (*read-eval* nil))
         (at-source-location stream line column)
         (read-char stream)
         (unless (eq (read stream) ok)
           (return-from literal-bounds nil))
-        (set-macro-character
-         #\( (lambda (input char)
-               (if *read-suppress* (funcall list-reader input char) opening)))
-        (unless (eq (read stream) opening)
+        (skip-source-comments stream)
+        (unless (eql (read-char stream) #\()
           (return-from literal-bounds nil))
-        (set-macro-character #\( list-reader)
-        (unless (eq (read stream) matches)
+        (unless (eq (read stream) (or predicate matches))
           (return-from literal-bounds nil))
-        (let ((*read-suppress* t))
-          (read-preserving-whitespace stream))
-        (set-macro-character
-         #\" (lambda (input char)
-               (unread-char char input)
-               (let ((position (file-position input)))
-                 (read-char input)
-                 (let ((value (funcall string-reader input char)))
-                   (unless *read-suppress*
-                     (setf start position end (file-position input) literal value))
-                   value))))
-        (let ((value (read-preserving-whitespace stream)))
-          (when (and start (eq value literal) (string= value expected))
+        (loop repeat index
+              do (let ((*read-suppress* t))
+                   (read-preserving-whitespace stream)))
+        (skip-source-comments stream)
+        (let ((start (file-position stream))
+              (literal (read-preserving-whitespace stream))
+              (end (file-position stream)))
+          (when (if predicate
+                    (string= (snapshot-form-text literal package) expected)
+                    (and (stringp literal) (string= literal expected)))
             (list start end))))))
 
   (defun snapshot-literal (text)
@@ -128,7 +140,7 @@
 
   (defun prepare-snapshot-edit (file request original date ok matches)
     (destructuring-bind ((source date-at-compile bytes external-format)
-                         (line column) package expected actual) request
+                         (line column) package expected actual predicate index) request
       (declare (ignore source))
       (unless (and (eql date date-at-compile) (equalp original bytes))
         (return-from prepare-snapshot-edit (values nil "Source changed since compilation.")))
@@ -137,10 +149,10 @@
             (when (reader-conditional-p stream line column package)
               (return-from prepare-snapshot-edit
                 (values nil "Cannot rewrite an OK form whose arguments depend on a reader conditional.")))
-            (let ((bounds (literal-bounds stream line column package expected ok matches)))
+            (let ((bounds (literal-bounds stream line column package expected ok predicate index matches)))
               (if bounds
                   (append bounds
-                          (list (sb-ext:string-to-octets (snapshot-literal actual)
+                          (list (sb-ext:string-to-octets (if predicate actual (snapshot-literal actual))
                                                         :external-format external-format)))
                   (values nil "Could not locate the compiled snapshot literal."))))
         ((or reader-error end-of-file sb-int:character-coding-error) (condition)
