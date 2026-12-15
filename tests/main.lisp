@@ -59,4 +59,5 @@
   (assert (rove:run :rove/tests/model))
   (assert (rove:run :rove/tests/marks))
   (assert (rove:run :rove/tests/no-suite-warning))
-  (assert (rove:run :rove/tests/summary)))
+  (assert (rove:run :rove/tests/summary))
+  (assert (rove:run :rove/tests/snapshot)))

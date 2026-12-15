@@ -1,0 +1,178 @@
+#+sbcl
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (require "SB-POSIX"))
+
+(defpackage #:rove/core/snapshot-source
+  (:use #:cl)
+  (:import-from #:uiop)
+  (:import-from #:bordeaux-threads)
+  (:export #:compiled-snapshot-source
+           #:rewrite-snapshot-file))
+(in-package #:rove/core/snapshot-source)
+
+#+sbcl
+(progn
+  (defvar *compiled-sources* (make-hash-table :weakness :key :synchronized t))
+  (defvar *rewrite-lock* (bt2:make-lock :name "snapshot source replacement"))
+
+  (defun source-bytes (file)
+    (with-open-file (stream file :element-type '(unsigned-byte 8))
+      (let ((bytes (make-array (file-length stream) :element-type '(unsigned-byte 8))))
+        (unless (and (= (length bytes) (read-sequence bytes stream))
+                     (null (read-byte stream nil)))
+          (error 'file-error :pathname file))
+        bytes)))
+
+  (defun compiled-snapshot-source ()
+    (when (and *compile-file-truename* sb-c::*source-info*)
+      (let* ((info sb-c::*source-info*)
+             (file *compile-file-truename*)
+             (stream (sb-c::source-info-stream info)))
+        (when (and stream (equal file (truename stream)))
+          (or (gethash info *compiled-sources*)
+              (setf (gethash info *compiled-sources*)
+                    (list file (sb-c::file-info-write-date (sb-c::source-info-file-info info))
+                          (source-bytes file)
+                          (stream-external-format stream))))))))
+
+  (defun at-source-location (stream line column)
+    (file-position stream 0)
+    (loop repeat (1- line) do (read-line stream))
+    (loop repeat column do (read-char stream))
+    (unless (eql (peek-char nil stream) #\()
+      (error 'reader-error :stream stream)))
+
+  (defun reader-conditional-p (stream line column package)
+    (with-standard-io-syntax
+      (let ((*package* package)
+            (*readtable* (copy-readtable nil))
+            (*read-eval* nil)
+            (*read-suppress* t)
+            (found nil))
+        (dolist (subchar '(#\+ #\-))
+          (let ((reader (get-dispatch-macro-character #\# subchar)))
+            (set-dispatch-macro-character
+             #\# subchar (lambda (input char argument)
+                            (setf found t)
+                            (funcall reader input char argument)))))
+        (at-source-location stream line column)
+        (read stream)
+        found)))
+
+  (defun literal-bounds (stream line column package expected ok matches)
+    (with-standard-io-syntax
+      (let ((*package* package)
+            (*readtable* (copy-readtable nil))
+            (*read-eval* nil)
+            (opening (gensym "OPENING"))
+            (list-reader (get-macro-character #\())
+            (string-reader (get-macro-character #\"))
+            start end literal)
+        (at-source-location stream line column)
+        (read-char stream)
+        (unless (eq (read stream) ok)
+          (return-from literal-bounds nil))
+        (set-macro-character
+         #\( (lambda (input char)
+               (if *read-suppress* (funcall list-reader input char) opening)))
+        (unless (eq (read stream) opening)
+          (return-from literal-bounds nil))
+        (set-macro-character #\( list-reader)
+        (unless (eq (read stream) matches)
+          (return-from literal-bounds nil))
+        (let ((*read-suppress* t))
+          (read-preserving-whitespace stream))
+        (set-macro-character
+         #\" (lambda (input char)
+               (unread-char char input)
+               (let ((position (file-position input)))
+                 (read-char input)
+                 (let ((value (funcall string-reader input char)))
+                   (unless *read-suppress*
+                     (setf start position end (file-position input) literal value))
+                   value))))
+        (let ((value (read-preserving-whitespace stream)))
+          (when (and start (eq value literal) (string= value expected))
+            (list start end))))))
+
+  (defun snapshot-literal (text)
+    (with-output-to-string (stream)
+      (write-char #\" stream)
+      (loop for char across text
+            do (when (find char "\\\"")
+                 (write-char #\\ stream))
+               (write-char char stream))
+      (write-char #\" stream)))
+
+  (defun replace-source (file original date edits)
+    (let ((mode (sb-posix:stat-mode (sb-posix:stat file))))
+      (uiop:with-temporary-file (:stream stream :pathname staging
+                                 :directory (uiop:pathname-directory-pathname file)
+                                 :direction :output :element-type '(unsigned-byte 8))
+        (let ((end (length original))
+              (pieces nil))
+          (dolist (edit (sort edits (lambda (left right) (< (first right) (first left)))))
+            (destructuring-bind (start stop replacement) edit
+              (push (subseq original stop end) pieces)
+              (push replacement pieces)
+              (setf end start)))
+          (write-sequence original stream :end end)
+          (dolist (piece pieces)
+            (write-sequence piece stream)))
+        :close-stream
+        (sb-posix:chmod staging (logand mode #o7777))
+        (when (and (eql date (file-write-date file))
+                   (equalp original (source-bytes file)))
+          (sb-posix:rename staging file)
+          t))))
+
+  (defun prepare-snapshot-edit (file request original date ok matches)
+    (destructuring-bind ((source date-at-compile bytes external-format)
+                         (line column) package expected actual) request
+      (declare (ignore source))
+      (unless (and (eql date date-at-compile) (equalp original bytes))
+        (return-from prepare-snapshot-edit (values nil "Source changed since compilation.")))
+      (handler-case
+          (with-open-file (stream file :external-format external-format)
+            (when (reader-conditional-p stream line column package)
+              (return-from prepare-snapshot-edit
+                (values nil "Cannot rewrite an OK form whose arguments depend on a reader conditional.")))
+            (let ((bounds (literal-bounds stream line column package expected ok matches)))
+              (if bounds
+                  (append bounds
+                          (list (sb-ext:string-to-octets (snapshot-literal actual)
+                                                        :external-format external-format)))
+                  (values nil "Could not locate the compiled snapshot literal."))))
+        ((or reader-error end-of-file sb-int:character-coding-error) (condition)
+          (values nil (format nil "Could not read or encode the snapshot literal: ~A"
+                              condition))))))
+
+  (defun rewrite-snapshot-file (file requests ok matches)
+    (bt2:with-lock-held (*rewrite-lock*)
+      (handler-case
+          (let ((original (source-bytes file))
+                (date (file-write-date file))
+                edits results)
+            (dolist (request requests)
+              (multiple-value-bind (edit problem)
+                  (prepare-snapshot-edit file request original date ok matches)
+                (when edit
+                  (push edit edits))
+                (push (cons request problem) results)))
+            (when (and edits (not (replace-source file original date edits)))
+              (dolist (result results)
+                (unless (cdr result)
+                  (setf (cdr result) "Source changed during the snapshot update."))))
+            results)
+        ((or file-error stream-error sb-posix:syscall-error) (condition)
+          (loop for request in requests
+                collect (cons request (format nil "Could not update snapshot source: ~A" condition))))))))
+
+#-sbcl
+(defun compiled-snapshot-source () nil)
+
+#-sbcl
+(defun rewrite-snapshot-file (file requests ok matches)
+  (declare (ignore file ok matches))
+  (loop for request in requests
+        collect (cons request "Snapshot updates require SBCL compile-file.")))

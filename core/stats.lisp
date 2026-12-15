@@ -9,6 +9,9 @@
            #:stats-context
            #:stats-context-labels
            #:stats-results
+           #:stats-snapshot-run
+           #:reclassify-results
+           #:report-resolved-snapshot
            #:stats-passed-tests
            #:stats-failed-tests
            #:stats-pending-tests
@@ -40,6 +43,10 @@
             :accessor stats-pending-tests)
    (results :initform '()
             :accessor stats-results)
+   (snapshot-run :initform nil
+                 :accessor stats-snapshot-run)
+   (deferred-failing :initform nil
+                     :accessor stats-deferred-failing-p)
    (expect-failure :initarg :expect-failure
                    :initform nil
                    :reader stats-expect-failure-p)
@@ -172,7 +179,9 @@
                               :name name
                               :description description
                               :definition definition
-                               :kind kind
+                              :kind kind
+                              :plan (stats-plan context)
+                              :deferred-failing (stats-deferred-failing-p context)
                               :duration duration
                               :results (reverse (stats-results context))
                               :passed (passed-tests context)
@@ -191,6 +200,10 @@
                          (calc-duration ,start))))))
 
 (defun finish-failing (context)
+  (when (some (lambda (result) (typep result 'rove/core/result::provisional-assertion))
+              (stats-results context))
+    (setf (stats-deferred-failing-p context) t)
+    (return-from finish-failing nil))
   (let ((unexpected-passes (passed-tests context))
         (results (remove-if (lambda (result) (typep result 'failed))
                             (stats-results context)))
@@ -206,6 +219,56 @@
       (record *stats* assertion))
     (setf (stats-results context) results)
     nil))
+
+(defun resolve-failing-results (results)
+  (loop for result in results
+        unless (typep result 'failed)
+          collect (if (typep result 'passed-assertion)
+                      (let ((description (assertion-description result)))
+                        (change-class result 'failed-assertion
+                                      :desc (format nil "Expected to fail: ~A" description)))
+                      result)))
+
+(defun reclassify-test (object changed)
+  (when (typep object 'test)
+    (let ((results (test-results object))
+          (deferred (rove/core/result::test-deferred-failing-p object))
+          (plan (rove/core/result::test-plan object)))
+      (dolist (result results)
+        (reclassify-test result changed))
+      (when (or deferred (some (lambda (result) (gethash result changed)) results))
+        (when deferred
+          (setf results (resolve-failing-results results)))
+        (let ((failed (remove-if-not (lambda (result) (typep result 'failed)) results)))
+          (change-class object
+                        (if (or failed (and plan (/= plan (length results))))
+                            'failed-test
+                            'passed-test)
+                        :results results
+                        :failed failed
+                        :passed (remove-if-not (lambda (result) (typep result 'passed)) results)
+                        :pending (remove-if-not (lambda (result) (typep result 'pending)) results)
+                        :deferred-failing nil))
+        (setf (gethash object changed) t)))))
+
+(defun reclassify-results (stats changed)
+  (let ((results (stats-results stats)))
+    (dolist (result results)
+      (reclassify-test result changed))
+    (when (some (lambda (result) (gethash result changed)) results)
+      (setf (fill-pointer (stats-passed-tests stats)) 0
+            (fill-pointer (stats-failed-tests stats)) 0
+            (fill-pointer (stats-pending-tests stats)) 0)
+      (dolist (result (reverse results))
+        (vector-push-extend result
+                            (etypecase result
+                              (passed (stats-passed-tests stats))
+                              (failed (stats-failed-tests stats))
+                              (pending (stats-pending-tests stats))))))))
+
+(defgeneric report-resolved-snapshot (stats assertion)
+  (:method (stats assertion)
+    (declare (ignore stats assertion))))
 
 (defgeneric suite-begin (stats suite-name)
   (:method (stats suite-name)

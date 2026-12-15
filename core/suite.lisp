@@ -17,7 +17,11 @@
                 #:find-suite
                 #:*before-test-hooks*
                 #:*after-test-hooks*)
+  (:import-from #:rove/core/snapshot
+                #:require-snapshot-update-support
+                #:finish-snapshots)
   (:import-from #:rove/core/suite/file
+                #:system-load-force
                 #:system-packages)
   (:export #:run-suite-tests
            #:run-system
@@ -59,7 +63,10 @@
           (system-name (asdf:component-name system))
           (test-count 0))
       #+quicklisp (ql:quickload system-name :silent t)
-      #-quicklisp (asdf:load-system system-name)
+      (cond (*update-snapshots*
+             (asdf:load-system system-name :force (system-load-force system)))
+            #-quicklisp
+            (t (asdf:load-system system-name)))
 
       (system-tests-begin *stats* system)
       (flet ((run-and-count-suite (suite)
@@ -87,6 +94,7 @@
       (system-tests-finish *stats* system))))
 
 (defun call-with-suite (function)
+  (require-snapshot-update-support (lisp-implementation-type))
   (let ((*stats* (or *stats*
                      (make-instance 'stats)))
         (*standard-output* (or *rove-standard-output*
@@ -100,6 +108,7 @@
       (quit-early ()
         (format *error-output* "~&Failed test, with the abort option enabled. ~%")))
 
+    (finish-snapshots *stats*)
     (summarize *stats*)
 
     (setf *last-suite-report* (stats-results *stats*))

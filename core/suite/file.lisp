@@ -2,6 +2,7 @@
   (:use #:cl)
   (:export #:resolve-file
            #:system-files
+           #:system-load-force
            #:file-package))
 (in-package #:rove/core/suite/file)
 
@@ -137,6 +138,17 @@ translations may be reconfigured during an interactive session."
   (mapcar (lambda (name)
             (first (asdf:component-children (asdf:find-system name))))
           (package-inferred-system-component-names system)))
+
+(defun system-load-force (system-designator)
+  (let* ((system (asdf:find-system system-designator))
+         (name (asdf:component-name system)))
+    (if (typep system 'asdf:package-inferred-system)
+        (let ((prefix (concatenate 'string name "/")))
+          (cons name
+                (remove-if-not (lambda (component)
+                                 (uiop:string-prefix-p prefix component))
+                               (package-inferred-system-component-names system))))
+        t)))
 
 (defun system-source-files (system)
   "The CL-SOURCE-FILE components of SYSTEM, or of its subsystems if it is a

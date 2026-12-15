@@ -76,11 +76,11 @@
       (incf (stream-indent-level stream) 2))))
 
 (defmethod test-finish ((reporter spec-reporter) description)
-  (declare (ignore description))
   (let* ((context (stats-context reporter))
          (stream (reporter-stream reporter))
          (test-count (context-test-count context)))
-    (decf (stream-indent-level stream) 2)
+    (when description
+      (decf (stream-indent-level stream) 2))
     (when (and (stats-plan context)
                (/= (stats-plan context) test-count))
       (princ

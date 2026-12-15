@@ -44,7 +44,10 @@ exec ros -Q -- $0 "$@"
              (locally
                  (declare #+sbcl (sb-ext:muffle-conditions cl:warning))
                (handler-bind ((cl:warning #'muffle-warning))
-                 (asdf:load-system system-name :force (coverage-enabled-p))))
+                 (asdf:load-system
+                  system-name :force (if rove:*update-snapshots*
+                                         (rove/core/suite/file:system-load-force system-name)
+                                         (coverage-enabled-p)))))
              (asdf:test-system system-name)
              (unless rove/core/suite:*last-suite-report*
                (rove:run system-name)))
@@ -78,6 +81,8 @@ exec ros -Q -- $0 "$@"
         do (case-equal option
              (("-r" "--reporter")
               (setf rove:*default-reporter* (intern (string-upcase (pop argv)) :keyword)))
+             (("--update-snapshots")
+              (setf rove:*update-snapshots* t))
              (("--disable-colors")
               (setf rove:*enable-colors* nil))
              (otherwise
@@ -89,6 +94,7 @@ exec ros -Q -- $0 "$@"
 Options:
     -r, --reporter REPORTER-NAME    Reporter style (one of \"spec\", \"dot\", or \"none\")
     --disable-colors                Turn off colors
+    --update-snapshots              Rewrite differing inline snapshot literals
 "))
 
 #+sbcl
@@ -118,8 +124,10 @@ Options:
 
 (defun main (&rest argv)
   (with-handle-interrupt
-    (let* ((target-files (parse-argv argv))
+    (let* ((rove:*update-snapshots* rove:*update-snapshots*)
+           (target-files (parse-argv argv))
            (target (first target-files)))
+      (rove/core/snapshot:require-snapshot-update-support (lisp-implementation-type))
       (unless target
         (print-usage)
         (uiop:quit -1))
