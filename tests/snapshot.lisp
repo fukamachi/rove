@@ -25,7 +25,8 @@
            (definition (make-pathname :name system :type "asd" :defaults file))
            (fasl (compile-file-pathname file))
            (rove/core/suite/package::*package-suites* (make-hash-table))
-           (rove/core/suite/file::*file-package* (make-hash-table :test 'equal)))
+           (rove/core/suite/file::*file-package* (make-hash-table :test 'equal))
+           (asdf-fasl nil))
       (unwind-protect
            (progn
              (write-fixture file package body)
@@ -33,10 +34,13 @@
                (format stream "(asdf:defsystem ~S :depends-on (\"rove\") :components~%  ((:file ~S)))"
                        system name))
              (asdf:load-asd definition)
+             (setf asdf-fasl (asdf:output-file 'asdf:compile-op (asdf:find-component system name)))
              (funcall function file package system fasl))
         (asdf:clear-system system)
         (uiop:delete-file-if-exists definition)
         (uiop:delete-file-if-exists fasl)
+        (when asdf-fasl
+          (uiop:delete-file-if-exists asdf-fasl))
         (when (find-package package)
           (delete-package package))))))
 
@@ -97,7 +101,7 @@ last\")))"
   (loop repeat 2 do (ok (matches \"again\" \"old-d\")))
   (progn \"犬é\" (ok (matches \"雪\" \"old-e\")))
   (ok (matches (progn \"(()\" ; keep this ) comment
-                      #+nil (error \"discarded\") \"reader\") \"old-f\"))
+                      \"#+nil\") \"old-f\"))
   (ok (matches \"same\" \"same\")))")
         (updated "(deftest checks
   (ok (matches (format nil \"first~%~C~C~%last\" #\\\" #\\\\) \"first
@@ -108,7 +112,7 @@ last\"))
   (loop repeat 2 do (ok (matches \"again\" \"again\")))
   (progn \"犬é\" (ok (matches \"雪\" \"雪\")))
   (ok (matches (progn \"(()\" ; keep this ) comment
-                      #+nil (error \"discarded\") \"reader\") \"reader\"))
+                      \"#+nil\") \"#+nil\"))
   (ok (matches \"same\" \"same\")))"))
     (call-with-fixture
      body
@@ -127,6 +131,31 @@ last\"))
          (rove:ok (equalp after (fixture-bytes file))))))))
 
 #+sbcl
+(rove:deftest update-reloads-system
+  (call-with-fixture
+   "(incf (get 'cl-user::snapshot-fixture-loads 'count 0))
+(deftest checks (ok (matches \"actual\" \"old\")))"
+   (lambda (file package system fasl)
+     (declare (ignore package fasl))
+     (let ((counter 'cl-user::snapshot-fixture-loads)
+           (before (fixture-bytes file)))
+       (unwind-protect
+            (progn
+              (asdf:load-system system)
+              (rove:ok (= 1 (get counter 'count)))
+              (load file)
+              (rove:ok (= 2 (get counter 'count)))
+              (rove:ng (run-fixture system))
+              (rove:ok (= 2 (get counter 'count)))
+              (rove:ok (equalp before (fixture-bytes file)))
+              (multiple-value-bind (passed output) (run-fixture system :update t)
+                (rove:ok passed (unless passed output)))
+              (rove:ok (= 3 (get counter 'count)))
+              (rove:ok (search "(matches \"actual\" \"actual\")"
+                               (uiop:read-file-string file :external-format :utf-8))))
+         (remprop counter 'count))))))
+
+#+sbcl
 (rove:deftest update-suite-and-test
   (dolist (entry (list #'rove:run-suite #'rove:run-test))
     (call-with-fixture
@@ -141,6 +170,15 @@ last\"))
          (rove:ok (string= (fixture-source package
                                            "(deftest checks (ok (matches \"actual\" \"actual\")))")
                            (uiop:read-file-string file :external-format :utf-8))))))))
+
+#+sbcl
+(defun check-rejected-snapshot (file test reason &key update)
+  (let ((before (fixture-bytes file)))
+    (multiple-value-bind (passed output) (run-fixture test :entry #'rove:run-test :update update)
+      (rove:ng passed)
+      (let ((diagnosed (search reason output)))
+        (rove:ok diagnosed (unless diagnosed output)))
+      (rove:ok (equalp before (fixture-bytes file))))))
 
 #+sbcl
 (rove:deftest reject-unsafe-updates
@@ -158,26 +196,61 @@ last\"))
              ("(deftest checks
   (loop for value in '(\"one\" \"two\") do (ok (matches value \"one\"))))"
               :compiled "conflicting values")
-             ("(deftest checks (ok (matches (make-hash-table) \"\")))" :compiled "address")
-             ("(deftest checks (ok (matches (gensym) \"\")))" :compiled "gensym")))
+             ("(deftest checks (ok (matches (make-hash-table) \"\")))" :compiled "unreadable")
+             ("(defun make->adder (n) (lambda (x) (+ x n)))" :unreadable "unreadable")
+             ("(deftest checks (ok (matches (gensym) \"\")))" :compiled "gensym")
+             ("(deftest checks (ok (matches (progn #+nil (error \"discarded\") \"different\") \"\")))"
+              :compiled "reader conditional")
+             ("(deftest checks (ok (matches (progn #-nil \"different\") \"\")))"
+              :compiled "reader conditional")
+             ("(deftest checks (ok (matches \"different\" \"\") #+sbcl \"desc\"))"
+              :compiled "reader conditional")))
     (destructuring-bind (body mode reason) scenario
       (call-with-fixture
        body
        (lambda (file package system fasl)
          (declare (ignore system))
-         (ecase mode
-           (:source (load file))
-           ((:compiled :edited) (compile-fixture file fasl)))
-         (when (eq mode :edited)
-           (with-open-file (stream file :direction :output :if-exists :append)
-             (write-line "; changed after compilation" stream)))
-         (let ((before (fixture-bytes file)))
-           (multiple-value-bind (passed output)
-               (run-fixture (find-symbol "CHECKS" package) :entry #'rove:run-test :update t)
-             (rove:ng passed)
-             (let ((diagnosed (search reason output)))
-               (rove:ok diagnosed (unless diagnosed output)))
-             (rove:ok (equalp before (fixture-bytes file))))))))))
+         (let* ((make-adder (when (eq mode :unreadable)
+                              (load file)
+                              (find-symbol "MAKE->ADDER" package)))
+                (adder (when make-adder (funcall make-adder 1))))
+           (sb-sys:with-pinned-objects (adder)
+             (ecase mode
+               (:source (load file))
+               (:compiled (compile-fixture file fasl))
+               (:edited
+                (compile-fixture file fasl)
+                (with-open-file (stream file :direction :output :if-exists :append)
+                  (write-line "; changed after compilation" stream)))
+               (:unreadable
+                (with-standard-io-syntax
+                  (let ((*package* (find-package package))
+                        (*print-readably* nil)
+                        (*print-pretty* t)
+                        (*print-right-margin* 80))
+                    (write-fixture file package
+                                   (format nil "~A~%(deftest checks (ok (matches (make->adder 1) ~S)))"
+                                           body (write-to-string adder)))))
+                (compile-fixture file fasl)
+                (setf (fdefinition make-adder) (constantly adder))))
+             (let ((test (find-symbol "CHECKS" package)))
+               (when make-adder
+                 (rove:testing "normal comparison"
+                   (check-rejected-snapshot file test reason)))
+               (rove:testing body
+                 (check-rejected-snapshot file test reason :update t))))))))))
+
+(rove:deftest snapshot-update-support
+  (multiple-value-bind (support status)
+      (find-symbol "REQUIRE-SNAPSHOT-UPDATE-SUPPORT" "ROVE/CORE/SNAPSHOT")
+    (rove:ok (and (eq status :external) (fboundp support))
+             "REQUIRE-SNAPSHOT-UPDATE-SUPPORT is exported and defined")
+    (when (and support (fboundp support))
+      (let ((rove:*update-snapshots* t))
+        (rove:ok (rove:signals (funcall support "Clozure Common Lisp")))
+        (rove:ok (not (rove:signals (funcall support "SBCL")))))
+      (let ((rove:*update-snapshots* nil))
+        (rove:ok (not (rove:signals (funcall support "Clozure Common Lisp"))))))))
 
 (rove:deftest negative-and-standalone-snapshots
   (call-with-fixture
@@ -189,7 +262,7 @@ last\"))
    (lambda (file package system fasl)
      (declare (ignore fasl))
      (let ((before (fixture-bytes file)))
-       (dolist (update '(nil t))
+       (dolist (update '(nil #+sbcl t))
          (rove:ok (run-fixture system :update update)))
        (let ((rove/core/stats:*stats* nil)
              (rove:*update-snapshots* t))

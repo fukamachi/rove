@@ -39,11 +39,27 @@
     (file-position stream 0)
     (loop repeat (1- line) do (read-line stream))
     (loop repeat column do (read-char stream))
-    (unless (eql (read-char stream) #\()
+    (unless (eql (peek-char nil stream) #\()
       (error 'reader-error :stream stream)))
 
+  (defun reader-conditional-p (stream line column package)
+    (with-standard-io-syntax
+      (let ((*package* package)
+            (*readtable* (copy-readtable nil))
+            (*read-eval* nil)
+            (*read-suppress* t)
+            (found nil))
+        (dolist (subchar '(#\+ #\-))
+          (let ((reader (get-dispatch-macro-character #\# subchar)))
+            (set-dispatch-macro-character
+             #\# subchar (lambda (input char argument)
+                            (setf found t)
+                            (funcall reader input char argument)))))
+        (at-source-location stream line column)
+        (read stream)
+        found)))
+
   (defun literal-bounds (stream line column package expected ok matches)
-    ;; CLHS READ-SUPPRESS allows the value form to be skipped without evaluating #. forms.
     (with-standard-io-syntax
       (let ((*package* package)
             (*readtable* (copy-readtable nil))
@@ -53,6 +69,7 @@
             (string-reader (get-macro-character #\"))
             start end literal)
         (at-source-location stream line column)
+        (read-char stream)
         (unless (eq (read stream) ok)
           (return-from literal-bounds nil))
         (set-macro-character
@@ -117,6 +134,9 @@
         (return-from prepare-snapshot-edit (values nil "Source changed since compilation.")))
       (handler-case
           (with-open-file (stream file :external-format external-format)
+            (when (reader-conditional-p stream line column package)
+              (return-from prepare-snapshot-edit
+                (values nil "Cannot rewrite an OK form whose arguments depend on a reader conditional.")))
             (let ((bounds (literal-bounds stream line column package expected ok matches)))
               (if bounds
                   (append bounds

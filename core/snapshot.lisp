@@ -1,6 +1,5 @@
 (defpackage #:rove/core/snapshot
   (:use #:cl)
-  (:import-from #:cl-ppcre)
   (:import-from #:bordeaux-threads)
   (:import-from #:rove/core/snapshot-source
                 #:compiled-snapshot-source
@@ -21,6 +20,7 @@
            #:snapshot-diagnostic
            #:compiled-snapshot-source
            #:make-snapshot-check
+           #:require-snapshot-update-support
            #:begin-snapshot-run
            #:remember-snapshot
            #:finish-snapshots
@@ -29,9 +29,6 @@
 
 (defvar *update-snapshots* nil
   "Rewrite differing inline snapshot literals at the end of a Rove run.")
-
-(defparameter *address-print-scanner*
-  (ppcre:create-scanner "#<[^>]* \\{[0-9A-Fa-f]+\\}>"))
 
 (defun unstable-print-reason (text)
   (loop with delimiter = nil
@@ -46,9 +43,7 @@
              ((and (eql char #\#) (< (1+ index) (length text)))
               (case (char text (1+ index))
                 (#\: (return "Snapshot value prints with a gensym."))
-                (#\<
-                 (when (eql index (ppcre:scan *address-print-scanner* text :start index))
-                   (return "Snapshot value prints with an address."))))))))
+                (#\< (return "Snapshot value prints with an unreadable object.")))))))
 
 (defun snapshot-text (value package)
   (if (stringp value)
@@ -87,7 +82,15 @@
   (lock (bt2:make-lock :name "snapshot observations") :read-only t)
   checks)
 
+(defun require-snapshot-update-support (implementation)
+  (when *update-snapshots*
+    (check-type implementation string)
+    (unless (string= implementation "SBCL")
+      (error "Snapshot updates require SBCL. The current implementation is ~A."
+             implementation))))
+
 (defun begin-snapshot-run (stats)
+  (require-snapshot-update-support (lisp-implementation-type))
   (when *update-snapshots*
     (setf (stats-snapshot-run stats) (make-snapshot-run))))
 
