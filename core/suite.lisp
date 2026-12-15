@@ -24,6 +24,8 @@
            #:run-test-functions
            #:all-suites
            #:find-suite
+           #:suite-name
+           #:suite-tests
            #:*last-suite-report*
            #:*rove-standard-output*
            #:*rove-error-output*

@@ -18,6 +18,8 @@
                 #:toplevel-stats-p)
   (:import-from #:rove/core/assertion
                 #:quit-early)
+  (:import-from #:rove/core/result
+                #:set-test-definition)
   (:import-from #:rove/core/marks
                 #:*mark-expr*
                 #:test-selected-by-marks-p)
@@ -77,7 +79,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   ((name :type string
          :initarg :name
          :initform (error ":name is required")
-         :accessor suite-name)
+         :reader suite-name)
    (package :type package
             :initarg :package
             :initform (error ":package is required")
@@ -102,9 +104,6 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defun suite-tests (suite)
   (reverse (remove-if #'null (slot-value suite '%tests) :key #'get-test)))
-
-(defun (setf suite-tests) (value suite)
-  (setf (slot-value suite '%tests) value))
 
 (defun make-new-suite (package)
   (let ((pathname (resolve-file (or *load-pathname* *compile-file-pathname*))))
@@ -136,15 +135,17 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   (check-type name symbol)
   (get name 'test))
 
-(defun set-test (name test-fn)
+(defun set-test (name test-fn &optional definition)
   (check-type name symbol)
   (pushnew name (slot-value (package-suite *package*) '%tests)
            :test 'eq)
   (setf (get name 'test) test-fn)
+  (set-test-definition definition name)
   name)
 
 (defun remove-test (name)
   (remprop name 'test)
+  (set-test-definition nil name)
   (values))
 
 (defun run-hook (hook)

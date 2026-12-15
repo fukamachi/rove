@@ -13,5 +13,7 @@
                "rove/tests/main"
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
-               "rove/tests/summary")
+               "rove/tests/summary"
+               "rove/tests/current-behavior"
+               "rove/tests/model")
   :perform (test-op (o c) (symbol-call :rove/tests/main :run-all-tests)))
