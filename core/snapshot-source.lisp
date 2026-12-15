@@ -109,32 +109,23 @@
                         (string= (snapshot-form-text literal package) expected)
                         (and (stringp literal) (string= literal expected)))
                 (values (list start end)
-                        (when (= previous-end start) previous-start)))))))))
+                        (if (= previous-end start) previous-start previous-end)))))))))
 
-  (defun form-absorbs-character-p (text next)
-    (when next
-      (with-standard-io-syntax
-        (let ((*read-eval* nil)
-              (*read-suppress* t))
-          (handler-case
-              (with-input-from-string (input (concatenate 'string text (string next)))
-                (read-preserving-whitespace input)
-                (< (length text) (file-position input)))
-            ((or reader-error end-of-file) () t))))))
+  (defun literal-edge-space (character)
+    (when (and character
+               (not (find character '(#\Space #\Tab #\Newline #\Return #\Page #\( #\)))))
+      " "))
 
-  (defun literal-replacement-text (stream start previous-start replacement)
-    (let ((next (peek-char nil stream nil))
-          (previous (when previous-start
-                      (file-position stream previous-start)
-                      (with-output-to-string (text)
-                        (loop until (= (file-position stream) start)
-                              do (write-char (read-char stream) text))))))
-      (concatenate 'string
-                   (when (and previous (form-absorbs-character-p previous (char replacement 0)))
-                     " ")
-                   replacement
-                   (when (form-absorbs-character-p replacement next)
-                     " "))))
+  (defun literal-replacement-text (stream start preceding-start replacement)
+    (let ((next (peek-char nil stream nil)))
+      (file-position stream preceding-start)
+      (let ((previous (loop for character = (read-char stream)
+                            when (= (file-position stream) start)
+                              return character)))
+        (concatenate 'string
+                     (literal-edge-space previous)
+                     replacement
+                     (literal-edge-space next)))))
 
   (defun snapshot-literal (text)
     (with-output-to-string (stream)
@@ -178,12 +169,12 @@
             (when (reader-conditional-p stream line column package)
               (return-from prepare-snapshot-edit
                 (values nil "Cannot rewrite an OK form whose arguments depend on a reader conditional.")))
-            (multiple-value-bind (bounds previous-start)
+            (multiple-value-bind (bounds preceding-start)
                 (literal-bounds stream line column package expected ok predicate index matches)
               (if bounds
                   (destructuring-bind (start end) bounds
                     (let ((replacement (if predicate
-                                           (literal-replacement-text stream start previous-start actual)
+                                           (literal-replacement-text stream start preceding-start actual)
                                            (snapshot-literal actual))))
                       (list start end (sb-ext:string-to-octets replacement :external-format external-format))))
                   (values nil "Could not locate the compiled snapshot literal."))))
