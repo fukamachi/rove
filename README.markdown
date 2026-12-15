@@ -52,6 +52,9 @@ $ ros install rove
 
 ## API Reference
 
+`rove:test-duration` returns the test duration in milliseconds.
+`rove:definition-timeout` returns the test definition timeout in seconds.
+
 ### ok (form &optional description)
 
 ```common-lisp

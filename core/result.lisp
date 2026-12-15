@@ -140,6 +140,9 @@
                 (form-description (first form) (rest form) values :negative negative)
                   (format nil "Expect ~W to be ~:[true~;false~]." form negative))))))
 
+(defgeneric definition-timeout (definition)
+  (:documentation "Return the test definition timeout in seconds."))
+
 (defclass test-definition ()
   ((name :initarg :name :reader definition-name)
    (marks :initarg :marks :reader definition-marks :writer set-definition-marks)
@@ -149,11 +152,14 @@
   (check-type name symbol)
   (get name 'test-definition))
 
-(defun (setf find-test-definition) (definition name)
+(defun set-test-definition (definition name)
   (if definition
       (setf (get name 'test-definition) definition)
       (remprop name 'test-definition))
   definition)
+
+(defgeneric test-duration (test)
+  (:documentation "Return the test duration in milliseconds."))
 
 (defclass test ()
   ((name :initarg :name

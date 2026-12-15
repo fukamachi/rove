@@ -18,7 +18,8 @@
                 #:toplevel-stats-p)
   (:import-from #:rove/core/assertion
                 #:quit-early)
-  (:import-from #:rove/core/result #:find-test-definition)
+  (:import-from #:rove/core/result
+                #:set-test-definition)
   (:import-from #:rove/core/marks
                 #:*mark-expr*
                 #:test-selected-by-marks-p)
@@ -141,13 +142,13 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   (check-type name symbol)
   (pushnew name (slot-value (package-suite *package*) '%tests)
            :test 'eq)
-  (setf (get name 'test) test-fn
-        (find-test-definition name) definition)
+  (setf (get name 'test) test-fn)
+  (set-test-definition definition name)
   name)
 
 (defun remove-test (name)
   (remprop name 'test)
-  (setf (find-test-definition name) nil)
+  (set-test-definition nil name)
   (values))
 
 (defun run-hook (hook)
