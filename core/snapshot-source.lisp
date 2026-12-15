@@ -93,19 +93,48 @@
         (skip-source-comments stream)
         (unless (eql (read-char stream) #\()
           (return-from literal-bounds nil))
-        (unless (eq (read stream) (or predicate matches))
-          (return-from literal-bounds nil))
-        (loop repeat index
-              do (let ((*read-suppress* t))
-                   (read-preserving-whitespace stream)))
-        (skip-source-comments stream)
-        (let ((start (file-position stream))
-              (literal (read-preserving-whitespace stream))
-              (end (file-position stream)))
-          (when (if predicate
-                    (string= (snapshot-form-text literal package) expected)
-                    (and (stringp literal) (string= literal expected)))
-            (list start end))))))
+        (let ((previous-start (file-position stream)))
+          (unless (eq (read-preserving-whitespace stream) (or predicate matches))
+            (return-from literal-bounds nil))
+          (loop repeat index
+                do (setf previous-start (file-position stream))
+                   (let ((*read-suppress* t))
+                     (read-preserving-whitespace stream)))
+          (let ((previous-end (file-position stream)))
+            (skip-source-comments stream)
+            (let ((start (file-position stream))
+                  (literal (read-preserving-whitespace stream))
+                  (end (file-position stream)))
+              (when (if predicate
+                        (string= (snapshot-form-text literal package) expected)
+                        (and (stringp literal) (string= literal expected)))
+                (values (list start end)
+                        (when (= previous-end start) previous-start)))))))))
+
+  (defun form-absorbs-character-p (text next)
+    (when next
+      (with-standard-io-syntax
+        (let ((*read-eval* nil)
+              (*read-suppress* t))
+          (handler-case
+              (with-input-from-string (input (concatenate 'string text (string next)))
+                (read-preserving-whitespace input)
+                (< (length text) (file-position input)))
+            ((or reader-error end-of-file) () t))))))
+
+  (defun literal-replacement-text (stream start previous-start replacement)
+    (let ((next (peek-char nil stream nil))
+          (previous (when previous-start
+                      (file-position stream previous-start)
+                      (with-output-to-string (text)
+                        (loop until (= (file-position stream) start)
+                              do (write-char (read-char stream) text))))))
+      (concatenate 'string
+                   (when (and previous (form-absorbs-character-p previous (char replacement 0)))
+                     " ")
+                   replacement
+                   (when (form-absorbs-character-p replacement next)
+                     " "))))
 
   (defun snapshot-literal (text)
     (with-output-to-string (stream)
@@ -149,11 +178,14 @@
             (when (reader-conditional-p stream line column package)
               (return-from prepare-snapshot-edit
                 (values nil "Cannot rewrite an OK form whose arguments depend on a reader conditional.")))
-            (let ((bounds (literal-bounds stream line column package expected ok predicate index matches)))
+            (multiple-value-bind (bounds previous-start)
+                (literal-bounds stream line column package expected ok predicate index matches)
               (if bounds
-                  (append bounds
-                          (list (sb-ext:string-to-octets (if predicate actual (snapshot-literal actual))
-                                                        :external-format external-format)))
+                  (destructuring-bind (start end) bounds
+                    (let ((replacement (if predicate
+                                           (literal-replacement-text stream start previous-start actual)
+                                           (snapshot-literal actual))))
+                      (list start end (sb-ext:string-to-octets replacement :external-format external-format))))
                   (values nil "Could not locate the compiled snapshot literal."))))
         ((or reader-error end-of-file sb-int:character-coding-error) (condition)
           (values nil (format nil "Could not read or encode the snapshot literal: ~A"
