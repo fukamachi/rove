@@ -78,6 +78,8 @@
     (ok (string= "rove-model-fixtures" (rove:suite-name suite)))
     (ok (equal names (rove:suite-tests suite)))
     (ok (not (fboundp '(setf rove:find-test-definition))))
+    (ok (not (fboundp '(setf rove:suite-name))))
+    (ok (not (fboundp '(setf rove:suite-tests))))
     (ok (signals (rove:find-test-definition "METADATA") 'type-error))
     (ok (null (rove:find-test-definition (gensym))))
     (eval `(deftest (,metadata :marks changed :timeout (/ 1 2)) nil))

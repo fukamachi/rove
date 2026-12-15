@@ -79,7 +79,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   ((name :type string
          :initarg :name
          :initform (error ":name is required")
-         :accessor suite-name)
+         :reader suite-name)
    (package :type package
             :initarg :package
             :initform (error ":package is required")
@@ -104,9 +104,6 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defun suite-tests (suite)
   (reverse (remove-if #'null (slot-value suite '%tests) :key #'get-test)))
-
-(defun (setf suite-tests) (value suite)
-  (setf (slot-value suite '%tests) value))
 
 (defun make-new-suite (package)
   (let ((pathname (resolve-file (or *load-pathname* *compile-file-pathname*))))
