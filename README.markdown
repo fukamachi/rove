@@ -116,7 +116,8 @@ data, in either argument position. Rove prints the other argument's value,
 reads it back, and checks it with the same predicate before writing. Literal
 updates refuse printed structure literals and values that contain structure
 objects, standard objects, or circular references, including inside conses
-and vectors. A refusal or a failed read-back check leaves the assertion
+and vectors. They also refuse to replace a source literal that defines a
+reader label (`#n=`). A refusal or a failed read-back check leaves the assertion
 failed and skips the rewrite. Use `matches` to compare printed text when a
 value cannot be written as a literal or round-trip under the predicate.
 
