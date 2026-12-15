@@ -35,7 +35,7 @@
 (defvar *update-snapshots* nil
   "Rewrite differing inline snapshot literals at the end of a Rove run.")
 
-(defun unstable-print-reason (text)
+(defun unstable-print-reason (text literalp)
   (loop with delimiter = nil
         for index below (length text)
         for char = (char text index)
@@ -48,18 +48,23 @@
              ((and (eql char #\#) (< (1+ index) (length text)))
               (case (char text (1+ index))
                 (#\: (return "Snapshot value prints with a gensym."))
-                (#\< (return "Snapshot value prints with an unreadable object.")))))))
+                (#\< (return "Snapshot value prints with an unreadable object."))
+                ((#\S #\s)
+                 (when (and literalp (< (+ index 2) (length text))
+                            (eql (char text (+ index 2)) #\())
+                   (return "Snapshot value prints with a structure literal that requires a load form."))))))))
 
-(defun snapshot-text (value package)
+(defun snapshot-text (value package &key literalp print-circle)
   (if (stringp value)
       (copy-seq value)
       (with-standard-io-syntax
         (let ((*print-readably* nil)
               (*print-pretty* t)
+              (*print-circle* print-circle)
               (*print-right-margin* 80)
               (*package* package))
           (let ((text (write-to-string value)))
-            (values text (unstable-print-reason text)))))))
+            (values text (unstable-print-reason text literalp)))))))
 
 (defmacro matches (value literal)
   (check-type literal string)
@@ -110,18 +115,44 @@
                    (funcall predicate value read-back))))
         ((or reader-error package-error end-of-file type-error) () nil)))))
 
+(defun literal-object-problem (value)
+  (let ((visited (make-hash-table :test 'eq)))
+    (labels ((walk (object)
+               (typecase object
+                 (structure-object
+                  (return-from literal-object-problem
+                    "Snapshot value contains a structure object that requires a load form."))
+                 (standard-object
+                  (return-from literal-object-problem
+                    "Snapshot value contains a standard object that requires a load form."))
+                 (string nil)
+                 ((or cons vector)
+                  (case (gethash object visited)
+                    (:visiting
+                     (return-from literal-object-problem "Snapshot value contains a circular reference."))
+                    ((nil)
+                     (setf (gethash object visited) :visiting)
+                     (cond ((consp object)
+                            (walk (car object))
+                            (walk (cdr object)))
+                           (t (map nil #'walk object)))
+                     (setf (gethash object visited) :visited)))))))
+      (walk value)
+      nil)))
+
 (defun literal-replacement (value predicate package passedp)
-  (multiple-value-bind (text problem)
-      (if (stringp value)
-          (snapshot-form-text value package)
-          (snapshot-text value package))
-    (values (if (self-evaluating-literal-p value)
-                text
-                (concatenate 'string "'" text))
-            (unless passedp
-              (or problem
-                  (unless (literal-read-back-p text value predicate package)
-                    "Snapshot value does not read back equal under the assertion predicate."))))))
+  (let ((object-problem (literal-object-problem value)))
+    (multiple-value-bind (text problem)
+        (if (stringp value)
+            (snapshot-form-text value package)
+            (snapshot-text value package :literalp t :print-circle (not (null object-problem))))
+      (values (if (self-evaluating-literal-p value)
+                  text
+                  (concatenate 'string "'" text))
+              (unless passedp
+                (or problem object-problem
+                    (unless (literal-read-back-p text value predicate package)
+                      "Snapshot value does not read back equal under the assertion predicate.")))))))
 
 (defclass literal-snapshot-failure (failed-assertion) ())
 

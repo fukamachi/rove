@@ -99,6 +99,25 @@
                (rove:ok (search reason output) output))
              (rove:ok (equalp bytes (fixture-bytes file))))))))))
 
+#+sbcl
+(rove:deftest refuse-literal-expectations-without-load-form
+  (dolist (scenario '(("(ok (equalp (make-point :x 3 :y 7) 'old))" "structure")
+                      ("(ok (eql (make-point :x 3 :y 7) 'old))" "structure")
+                      ("(ok (equalp (list (make-point :x 3 :y 7)) 'old))" "structure")
+                      ("(ok (equalp (vector (make-point :x 3 :y 7)) 'old))" "structure")))
+    (destructuring-bind (form reason) scenario
+      (rove:testing form
+        (call-with-fixture
+         (format nil "(defstruct point x y)
+(deftest checks ~A)" form)
+         (lambda (file package system fasl)
+           (declare (ignore package fasl))
+           (let ((bytes (fixture-bytes file)))
+             (multiple-value-bind (passed output) (run-fixture system :update t)
+               (rove:ng passed)
+               (rove:ok (search reason output) output))
+             (rove:ok (equalp bytes (fixture-bytes file))))))))))
+
 (defun ordinary-failure-output (system style update)
   (multiple-value-bind (passed output) (run-fixture system :style style :update update)
     (rove:ng passed)

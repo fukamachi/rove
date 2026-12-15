@@ -113,9 +113,12 @@ Update mode also rewrites a failing `(ok (P A B))` when `P` is `equal`,
 `equalp`, `string=`, `=`, `eql`, or `eq` and exactly one argument is a source
 literal. The literal can be a string, number, keyword, character, or quoted
 data, in either argument position. Rove prints the other argument's value,
-reads it back, and checks it with the same predicate before writing. A value
-that fails this check leaves the assertion failed. Use `matches` to compare
-printed text when the value cannot round-trip under the predicate.
+reads it back, and checks it with the same predicate before writing. Literal
+updates refuse printed structure literals and values that contain structure
+objects, standard objects, or circular references, including inside conses
+and vectors. A refusal or a failed read-back check leaves the assertion
+failed and skips the rewrite. Use `matches` to compare printed text when a
+value cannot be written as a literal or round-trip under the predicate.
 
 At the end of the run, Rove rewrites differing literals in the source files of
 tests compiled with SBCL `compile-file`. It checks that the source file is unchanged since compilation
