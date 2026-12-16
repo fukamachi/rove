@@ -100,10 +100,8 @@
 
 (defun summary-name (object)
   (if (typep object 'test)
-      (let* ((name (test-name object))
-             (package (and (test-definition object) (symbol-package name))))
-        (if package
-            (format nil "~(~A::~A~)" (package-name package) (symbol-name name))
+      (let ((name (test-name object)))
+        (or (and (test-definition object) (package-qualified-name name))
             name))
       (assertion-description object)))
 

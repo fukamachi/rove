@@ -89,7 +89,8 @@
                  (declare (ignore condition stream))
                  (error \"printing failed\"))))
     (deftest unprintable (error 'broken-report))
-    (deftest (slow :timeout 0.01d0) (sleep 1))
+    (deftest (slow :timeout 0.01d0)
+      (bt2:wait-on-semaphore (bt2:make-semaphore)))
     (deftest plan-mismatch (plan 2) (ok t))"
    (lambda (system)
      (multiple-value-bind (passed screen errors report)

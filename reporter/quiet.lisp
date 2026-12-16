@@ -5,6 +5,7 @@
   (:import-from #:rove/core/suite)
   (:import-from #:rove/reporter #:reporter #:reporter-stream #:invoke-reporter)
   (:import-from #:rove/core/test)
+  (:import-from #:rove/utils/reporter #:package-qualified-name)
   (:export #:quiet-reporter))
 (in-package #:rove/reporter/quiet)
 
@@ -86,10 +87,8 @@
    240))
 
 (defun qualified-name (name)
-  (let ((package (symbol-package name)))
-    (escape-field (if package
-                      (format nil "~(~A::~A~)" (package-name package) (symbol-name name))
-                      (string-downcase (symbol-name name))))))
+  (escape-field (or (package-qualified-name name)
+                    (string-downcase (symbol-name name)))))
 
 (defun assertion-details (assertion stream)
   (let ((form (rove/core/result:assertion-form assertion))
