@@ -6,6 +6,8 @@
   (:use #:cl)
   (:import-from #:uiop)
   (:import-from #:bordeaux-threads)
+  (:import-from #:rove/core/suite/file
+                #:invalidate-snapshot-compile-outputs)
   (:export #:compiled-snapshot-source
            #:rewrite-snapshot-file
            #:snapshot-form-text))
@@ -174,6 +176,7 @@
         (sb-posix:chmod staging (logand mode #o7777))
         (when (and (eql date (file-write-date file))
                    (equalp original (source-bytes file)))
+          (invalidate-snapshot-compile-outputs file)
           (sb-posix:rename staging file)
           t))))
 

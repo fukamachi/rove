@@ -3,6 +3,9 @@
   (:export #:resolve-file
            #:system-files
            #:system-load-force
+           #:*snapshot-compile-outputs*
+           #:load-system-for-snapshot-update
+           #:invalidate-snapshot-compile-outputs
            #:file-package))
 (in-package #:rove/core/suite/file)
 
@@ -149,6 +152,30 @@ translations may be reconfigured during an interactive session."
                                  (uiop:string-prefix-p prefix component))
                                (package-inferred-system-component-names system))))
         t)))
+
+(defvar *snapshot-compile-outputs* nil)
+
+(defun remember-snapshot-compile-outputs (system)
+  (let ((operation (asdf:make-operation 'asdf:compile-op)))
+    (dolist (component (component-source-files system))
+      (let ((source (probe-file (asdf:component-pathname component))))
+        (when source
+          (dolist (output (asdf:output-files operation component))
+            (pushnew output (gethash source *snapshot-compile-outputs*) :test #'equal)))))))
+
+(defun load-system-for-snapshot-update (system)
+  (let ((force (system-load-force system)))
+    (asdf/session:with-asdf-session (:override t :override-cache t :override-forcing t)
+      (asdf:load-system system :force force)
+      (when *snapshot-compile-outputs*
+        (dolist (target (if (eq force t) (list system) force))
+          (remember-snapshot-compile-outputs (asdf:find-system target)))))))
+
+(defun invalidate-snapshot-compile-outputs (source)
+  (when *snapshot-compile-outputs*
+    (dolist (output (gethash source *snapshot-compile-outputs*))
+      (when (probe-file output)
+        (delete-file output)))))
 
 (defun system-source-files (system)
   "The CL-SOURCE-FILE components of SYSTEM, or of its subsystems if it is a
