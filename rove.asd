@@ -16,5 +16,6 @@
                "rove/tests/summary"
                "rove/tests/current-behavior"
                "rove/tests/model"
-               "rove/tests/snapshot")
+               "rove/tests/snapshot"
+               "rove/tests/literal-expectations")
   :perform (test-op (o c) (symbol-call :rove/tests/main :run-all-tests)))

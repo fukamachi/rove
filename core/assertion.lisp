@@ -11,7 +11,11 @@
                 #:snapshot-diagnostic
                 #:compiled-snapshot-source
                 #:make-snapshot-check
-                #:remember-snapshot)
+                #:remember-snapshot
+                #:literal-expectation-index
+                #:snapshot-form-text
+                #:literal-replacement
+                #:literal-snapshot-failure)
   (:import-from #:dissect
                 #:stack)
   (:export #:*debug-on-error*
@@ -56,7 +60,7 @@
       (list form)))
 
 (defparameter *fail* '#:interrupt-with-error)
-(defmacro form-inspect (form arguments &environment env)
+(defmacro form-inspect (form arguments &optional inspected-arguments &environment env)
   (if (and (consp form)
            (symbolp (first form))
            (not (special-operator-p (first form)))
@@ -67,6 +71,8 @@
                                collect `(let ((value (form-inspect ,arg ,arguments)))
                                           (push (cons ',arg value) ,arguments)
                                           value)))))
+           ,@(when inspected-arguments
+               `((setf ,inspected-arguments ,result)))
            (if (find *fail* ,result :test 'eq)
                *fail*
                (apply #',(first form) ,result))))
@@ -143,8 +149,38 @@
                           (problem 'failed-assertion))
                     snapshot))))
 
-(defmacro %okng (form desc class-fn positive)
-  (let* ((form-steps (form-steps form))
+(defun record-literal-expectation (form result arguments steps start desc class-fn location
+                                   operands index package source)
+  (let ((duration (rove/core/stats::calc-duration start))
+        snapshot diagnostic)
+    (when (and *stats* (stats-snapshot-run *stats*) (not (eq result *fail*)))
+      (let ((located (and source location (plusp (second location)) (<= 0 (third location)))))
+        (when (or located (not result))
+          (let ((predicate (first form))
+                (expected (snapshot-form-text (nth (1+ index) form) package)))
+            (multiple-value-bind (actual problem)
+                (literal-replacement (nth (- 1 index) operands) predicate package result)
+              (cond (located
+                     (setf snapshot (make-snapshot-check
+                                     :source source :location location :package package
+                                     :expected expected :actual actual :problem problem :desc desc
+                                     :predicate predicate :index index :passedp result)))
+                    (t
+                     (setf diagnostic
+                           (snapshot-diagnostic
+                            expected actual t
+                            (or problem "Snapshot updates require a source location from SBCL compile-file.")
+                            desc)))))))))
+    (%okng-record form result arguments steps nil nil duration (or diagnostic desc)
+                  class-fn t location
+                  (cond (snapshot 'rove/core/result::provisional-assertion)
+                        (diagnostic 'literal-snapshot-failure))
+                  snapshot)))
+
+(defmacro %okng (form desc class-fn positive &optional literal-updates)
+  (let* ((literal-index (when literal-updates (literal-expectation-index form)))
+         (operands (when literal-index (gensym "OPERANDS")))
+         (form-steps (form-steps form))
          (form (gensym "FORM"))
          (expanded-form (first form-steps))
          (result (gensym "RESULT"))
@@ -173,24 +209,26 @@
                                      ,desc ,class-fn ,positive ,source-location)
                        (unless (debug-on-error-p)
                          (return-from ,block-label *fail*)))))
-           ,(if (and (consp expanded-form) (eq (first expanded-form) 'matches))
-                (destructuring-bind (value literal) (rest expanded-form)
-                  (check-type literal string)
-                  `(record-snapshot ,form ,value ,literal
-                                    (find-package ,(package-name *package*))
-                                    ,steps ,start ,desc ,class-fn ,positive ,source-location
-                                    ',(when positive (compiled-snapshot-source))))
-                `(let ((,result (form-inspect ,expanded-form ,arguments)))
-                   (%okng-record ,form
-                                 ,result (reverse ,arguments)
-                                 ,steps
-                                 nil
-                                 nil
-                                 (rove/core/stats::calc-duration ,start)
-                                 ,desc
-                                 ,class-fn
-                                 ,positive
-                                 ,source-location))))))))
+           ,(cond
+              ((and (consp expanded-form) (eq (first expanded-form) 'matches))
+               (destructuring-bind (value literal) (rest expanded-form)
+                 (check-type literal string)
+                 `(record-snapshot ,form ,value ,literal
+                                   (find-package ,(package-name *package*))
+                                   ,steps ,start ,desc ,class-fn ,positive ,source-location
+                                   ',(when positive (compiled-snapshot-source)))))
+              (literal-index
+               `(let* ((,operands nil)
+                       (,result (form-inspect ,expanded-form ,arguments ,operands)))
+                  (record-literal-expectation
+                   ,form ,result (reverse ,arguments) ,steps ,start ,desc ,class-fn ,source-location
+                   ,operands ,literal-index (find-package ,(package-name *package*))
+                   ',(compiled-snapshot-source))))
+              (t
+               `(let ((,result (form-inspect ,expanded-form ,arguments)))
+                  (%okng-record ,form ,result (reverse ,arguments) ,steps nil nil
+                                (rove/core/stats::calc-duration ,start)
+                                ,desc ,class-fn ,positive ,source-location)))))))))
 
 (defun ok-assertion-class (result error)
   (declare (ignore error))
@@ -211,7 +249,7 @@
   `(%okng ,form ,desc ,(or class-fn '#'ng-assertion-class) nil))
 
 (defmacro ok (form &optional desc)
-  `(assert-ok ,form ,desc))
+  `(%okng ,form ,desc #'ok-assertion-class t t))
 
 (defmacro ng (form &optional desc)
   `(assert-ng ,form ,desc))

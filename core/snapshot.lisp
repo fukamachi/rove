@@ -3,7 +3,8 @@
   (:import-from #:bordeaux-threads)
   (:import-from #:rove/core/snapshot-source
                 #:compiled-snapshot-source
-                #:rewrite-snapshot-file)
+                #:rewrite-snapshot-file
+                #:snapshot-form-text)
   (:import-from #:rove/core/stats
                 #:stats-snapshot-run
                 #:reclassify-results
@@ -20,6 +21,10 @@
            #:snapshot-diagnostic
            #:compiled-snapshot-source
            #:make-snapshot-check
+           #:literal-expectation-index
+           #:snapshot-form-text
+           #:literal-replacement
+           #:literal-snapshot-failure
            #:require-snapshot-update-support
            #:begin-snapshot-run
            #:remember-snapshot
@@ -30,7 +35,7 @@
 (defvar *update-snapshots* nil
   "Rewrite differing inline snapshot literals at the end of a Rove run.")
 
-(defun unstable-print-reason (text)
+(defun unstable-print-reason (text literalp)
   (loop with delimiter = nil
         for index below (length text)
         for char = (char text index)
@@ -43,18 +48,23 @@
              ((and (eql char #\#) (< (1+ index) (length text)))
               (case (char text (1+ index))
                 (#\: (return "Snapshot value prints with a gensym."))
-                (#\< (return "Snapshot value prints with an unreadable object.")))))))
+                (#\< (return "Snapshot value prints with an unreadable object."))
+                ((#\S #\s)
+                 (when (and literalp (< (+ index 2) (length text))
+                            (eql (char text (+ index 2)) #\())
+                   (return "Snapshot value prints with a structure literal that requires a load form."))))))))
 
-(defun snapshot-text (value package)
+(defun snapshot-text (value package &key literalp print-circle)
   (if (stringp value)
       (copy-seq value)
       (with-standard-io-syntax
         (let ((*print-readably* nil)
               (*print-pretty* t)
+              (*print-circle* print-circle)
               (*print-right-margin* 80)
               (*package* package))
           (let ((text (write-to-string value)))
-            (values text (unstable-print-reason text)))))))
+            (values text (unstable-print-reason text literalp)))))))
 
 (defmacro matches (value literal)
   (check-type literal string)
@@ -75,8 +85,79 @@
               (1+ (count #\Newline expected :end different)))
             expected actual)))
 
+(defun self-evaluating-literal-p (form)
+  (or (stringp form) (numberp form) (characterp form) (keywordp form)))
+
+(defun expectation-literal-p (form)
+  (or (self-evaluating-literal-p form)
+      (and (consp form) (eq (first form) 'quote)
+           (consp (rest form)) (null (cddr form)))))
+
+(defun literal-expectation-index (form)
+  (when (and (consp form)
+             (member (first form) '(equal equalp string= = eql eq))
+             (consp (rest form)) (consp (cddr form)) (null (cdddr form)))
+    (let ((left (expectation-literal-p (second form)))
+          (right (expectation-literal-p (third form))))
+      (cond ((and left (not right)) 0)
+            ((and right (not left)) 1)))))
+
+(defun literal-read-back-p (text value predicate package)
+  (with-standard-io-syntax
+    (let ((*package* package)
+          (*read-eval* nil)
+          (eof (gensym)))
+      (handler-case
+          (with-input-from-string (stream text)
+            (let ((read-back (read stream nil eof)))
+              (and (not (eq read-back eof))
+                   (eq (read stream nil eof) eof)
+                   (funcall predicate value read-back))))
+        ((or reader-error package-error end-of-file type-error) () nil)))))
+
+(defun literal-object-problem (value)
+  (let ((visited (make-hash-table :test 'eq)))
+    (labels ((walk (object)
+               (typecase object
+                 (structure-object
+                  (return-from literal-object-problem
+                    "Snapshot value contains a structure object that requires a load form."))
+                 (standard-object
+                  (return-from literal-object-problem
+                    "Snapshot value contains a standard object that requires a load form."))
+                 (string nil)
+                 ((or cons vector)
+                  (case (gethash object visited)
+                    (:visiting
+                     (return-from literal-object-problem "Snapshot value contains a circular reference."))
+                    ((nil)
+                     (setf (gethash object visited) :visiting)
+                     (cond ((consp object)
+                            (walk (car object))
+                            (walk (cdr object)))
+                           (t (map nil #'walk object)))
+                     (setf (gethash object visited) :visited)))))))
+      (walk value)
+      nil)))
+
+(defun literal-replacement (value predicate package passedp)
+  (let ((object-problem (literal-object-problem value)))
+    (multiple-value-bind (text problem)
+        (if (stringp value)
+            (snapshot-form-text value package)
+            (snapshot-text value package :literalp t :print-circle (not (null object-problem))))
+      (values (if (self-evaluating-literal-p value)
+                  text
+                  (concatenate 'string "'" text))
+              (unless passedp
+                (or problem object-problem
+                    (unless (literal-read-back-p text value predicate package)
+                      "Snapshot value does not read back equal under the assertion predicate.")))))))
+
+(defclass literal-snapshot-failure (failed-assertion) ())
+
 (defstruct snapshot-check
-  source location package expected actual problem desc assertion)
+  source location package expected actual problem desc assertion predicate (index 1) passedp)
 
 (defstruct snapshot-run
   (lock (bt2:make-lock :name "snapshot observations") :read-only t)
@@ -109,14 +190,18 @@
         (rest (snapshot-check-location check))
         (snapshot-check-package check)
         (snapshot-check-expected check)
-        (snapshot-check-actual check)))
+        (snapshot-check-actual check)
+        (snapshot-check-predicate check)
+        (snapshot-check-index check)))
 
 (defun resolve-snapshot (check problem changed)
   (let ((assertion (snapshot-check-assertion check))
         (problem (or problem (snapshot-check-problem check))))
     (cond
       (problem
-       (change-class assertion 'failed-assertion
+       (change-class assertion (if (snapshot-check-predicate check)
+                                   'literal-snapshot-failure
+                                   'failed-assertion)
                      :desc (snapshot-diagnostic (snapshot-check-expected check)
                                                 (snapshot-check-actual check)
                                                 t problem (snapshot-check-desc check)))
@@ -134,10 +219,16 @@
      (lambda (key group)
        (let ((check (first group)))
          (cond
+           ((and (snapshot-check-predicate check) (every #'snapshot-check-passedp group))
+            (dolist (item group)
+              (resolve-snapshot item nil changed)))
            ((not (every (lambda (other)
                           (and (same-snapshot-value-p check other)
                                (string= (snapshot-check-expected check)
                                         (snapshot-check-expected other))
+                               (eq (snapshot-check-predicate check)
+                                   (snapshot-check-predicate other))
+                               (= (snapshot-check-index check) (snapshot-check-index other))
                                (equalp (snapshot-check-source check)
                                        (snapshot-check-source other))))
                         (rest group)))
@@ -145,7 +236,8 @@
               (resolve-snapshot item "Snapshot location received conflicting values or compiled literals."
                                 changed)))
            ((or (snapshot-check-problem check)
-                (string= (snapshot-check-expected check) (snapshot-check-actual check)))
+                (and (not (snapshot-check-predicate check))
+                     (string= (snapshot-check-expected check) (snapshot-check-actual check))))
             (dolist (item group)
               (resolve-snapshot item nil changed)))
            (t
@@ -174,6 +266,7 @@
 
 (defun snapshot-failure-p (object)
   (typecase object
+    (literal-snapshot-failure t)
     (failed-assertion
      (let ((form (assertion-form object)))
        (and (consp form) (eq (first form) 'matches))))
