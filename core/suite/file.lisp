@@ -163,13 +163,22 @@ translations may be reconfigured during an interactive session."
           (dolist (output (asdf:output-files operation component))
             (pushnew output (gethash source *snapshot-compile-outputs*) :test #'equal)))))))
 
+(defun call-with-fresh-asdf-cache (thunk &key override-forcing)
+  (let ((session-package (find-package :asdf/session)))
+    (if session-package
+        (uiop:symbol-call session-package :call-with-asdf-session thunk
+                          :override t :override-cache t :override-forcing override-forcing)
+        (uiop:symbol-call :asdf/cache :call-with-asdf-cache thunk :override t))))
+
 (defun load-system-for-snapshot-update (system)
   (let ((force (system-load-force system)))
-    (asdf/session:with-asdf-session (:override t :override-cache t :override-forcing t)
-      (asdf:load-system system :force force)
-      (when *snapshot-compile-outputs*
-        (dolist (target (if (eq force t) (list system) force))
-          (remember-snapshot-compile-outputs (asdf:find-system target)))))))
+    (call-with-fresh-asdf-cache
+     (lambda ()
+       (asdf:load-system system :force force)
+       (when *snapshot-compile-outputs*
+         (dolist (target (if (eq force t) (list system) force))
+           (remember-snapshot-compile-outputs (asdf:find-system target)))))
+     :override-forcing t)))
 
 (defun invalidate-snapshot-compile-outputs (source)
   (when *snapshot-compile-outputs*

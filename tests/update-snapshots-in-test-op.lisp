@@ -55,9 +55,10 @@
           (rove:*default-reporter* :none)
           (rove/core/suite:*last-suite-report* nil))
       (let ((failure (handler-case
-                         (asdf/session:with-asdf-session (:override t :override-cache t)
-                           (asdf:test-system system)
-                           nil)
+                         (rove/core/suite/file::call-with-fresh-asdf-cache
+                          (lambda ()
+                            (asdf:test-system system)
+                            nil))
                        ((or uiop:parameter-error file-error) (condition) condition))))
         (rove:ok (and (null failure)
                       rove/core/suite:*last-suite-report*
@@ -133,9 +134,11 @@
                    (lambda (&optional status &rest options)
                      (declare (ignore status options))
                      (return-from cli nil)))
-             (asdf/session:with-asdf-session (:override t :override-cache t :override-forcing t)
-               (and (funcall main "--update-snapshots" (namestring definition))
-                    (fixture-passed-p))))
+             (rove/core/suite/file::call-with-fresh-asdf-cache
+              (lambda ()
+                (and (funcall main "--update-snapshots" (namestring definition))
+                     (fixture-passed-p)))
+              :override-forcing t))
         (setf (fdefinition 'uiop:quit) quit))))
 
   (rove:deftest update-snapshots-in-test-op
