@@ -58,6 +58,10 @@
          :initform nil
          :accessor stats-name)
 
+   (kind :initarg :kind
+         :initform nil
+         :reader stats-kind)
+
    ;; TODO: lock
    (contexts :initform nil)))
 
@@ -98,8 +102,9 @@
        (length (stats-passed-tests context))
        (length (stats-pending-tests context)))))
 
-(defun new-context (stats test-name &optional expect-failure)
-  (let ((context (make-instance 'stats :name test-name :expect-failure expect-failure)))
+(defun new-context (stats test-name kind expect-failure)
+  (let ((context (make-instance 'stats :name test-name :kind kind
+                                        :expect-failure expect-failure)))
     (push context (slot-value stats 'contexts))
     context))
 
@@ -173,13 +178,13 @@
   (truncate (- (get-internal-real-time) start)
             (/ internal-time-units-per-second 1000)))
 
-(defun finish-context (stats name description definition kind duration)
+(defun finish-context (stats name description definition duration)
   (let* ((context (stats-context stats))
          (test (make-instance (if (passedp context) 'passed-test 'failed-test)
                               :name name
                               :description description
                               :definition definition
-                              :kind kind
+                              :kind (stats-kind context)
                               :plan (stats-plan context)
                               :deferred-failing (stats-deferred-failing-p context)
                               :duration duration
@@ -193,10 +198,10 @@
 (defmacro with-context ((context &key name description definition kind expect-failure) &body body)
   (let ((start (gensym "START")))
     `(let ((,start (get-internal-real-time))
-           (,context (new-context *stats* ,name ,expect-failure)))
+           (,context (new-context *stats* ,name ,kind ,expect-failure)))
        (declare (ignorable ,context))
        (unwind-protect (progn ,@body)
-         (finish-context *stats* ,name ,description ,definition ,kind
+         (finish-context *stats* ,name ,description ,definition
                          (calc-duration ,start))))))
 
 (defun finish-failing (context)

@@ -61,4 +61,5 @@
   (assert (rove:run :rove/tests/no-suite-warning))
   (assert (rove:run :rove/tests/summary))
   (assert (rove:run :rove/tests/summary-deftest-names))
+  (assert (rove:run :rove/tests/quiet-reporter))
   (assert (rove:run :rove/tests/snapshot)))
