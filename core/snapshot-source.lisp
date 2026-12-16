@@ -82,6 +82,22 @@
                            stream (read-char stream) nil)))
                (otherwise (return)))))
 
+  (defun reader-label-p (stream)
+    (let ((*readtable* (copy-readtable *readtable*))
+          (*read-suppress* t)
+          (start (file-position stream)))
+      (let ((reader (get-dispatch-macro-character #\# #\=)))
+        (set-dispatch-macro-character
+         #\# #\= (lambda (input char argument)
+                    (when argument
+                      (return-from reader-label-p t))
+                    (funcall reader input char argument))))
+      (unwind-protect
+           (progn
+             (read-preserving-whitespace stream)
+             nil)
+        (file-position stream start))))
+
   (defun literal-bounds (stream line column package expected ok predicate index matches)
     (with-standard-io-syntax
       (let ((*package* package)
@@ -102,6 +118,9 @@
                      (read-preserving-whitespace stream)))
           (let ((previous-end (file-position stream)))
             (skip-source-comments stream)
+            (when (and predicate (reader-label-p stream))
+              (return-from literal-bounds
+                (values nil nil "Cannot rewrite a literal that holds a reader label.")))
             (let ((start (file-position stream))
                   (literal (read-preserving-whitespace stream))
                   (end (file-position stream)))
@@ -169,7 +188,7 @@
             (when (reader-conditional-p stream line column package)
               (return-from prepare-snapshot-edit
                 (values nil "Cannot rewrite an OK form whose arguments depend on a reader conditional.")))
-            (multiple-value-bind (bounds preceding-start)
+            (multiple-value-bind (bounds preceding-start problem)
                 (literal-bounds stream line column package expected ok predicate index matches)
               (if bounds
                   (destructuring-bind (start end) bounds
@@ -177,7 +196,7 @@
                                            (literal-replacement-text stream start preceding-start actual)
                                            (snapshot-literal actual))))
                       (list start end (sb-ext:string-to-octets replacement :external-format external-format))))
-                  (values nil "Could not locate the compiled snapshot literal."))))
+                  (values nil (or problem "Could not locate the compiled snapshot literal.")))))
         ((or reader-error end-of-file sb-int:character-coding-error) (condition)
           (values nil (format nil "Could not read or encode the snapshot literal: ~A"
                               condition))))))

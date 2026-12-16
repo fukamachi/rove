@@ -39,6 +39,9 @@
   (let ((value \"new\")) (ok (equal value \"old\")))
   (let ((value \"new\")) (ok (equal \"old\"(identity value))))
   (let ((value \"new\")) (ok (equal (identity value)\"old\")))
+  (let ((value \"new\")) (ok (equal value \"#1=\")))
+  (let ((value (list :new))) (ok (equal value '(#\\\" |#1=| #| #1= |# ; #1=
+                                               old))))
   (let ((actual 7)) (ok (= actual #| keep |# 3))))")
         (after "(deftest checks
   (let ((actual 7)) (ok (= actual 7)))
@@ -68,6 +71,8 @@
   (let ((value \"new\")) (ok (equal value \"new\")))
   (let ((value \"new\")) (ok (equal \"new\"(identity value))))
   (let ((value \"new\")) (ok (equal (identity value)\"new\")))
+  (let ((value \"new\")) (ok (equal value \"new\")))
+  (let ((value (list :new))) (ok (equal value '(:NEW))))
   (let ((actual 7)) (ok (= actual #| keep |# 7))))"))
     (call-with-fixture
      before
@@ -75,14 +80,25 @@
        (declare (ignore fasl))
        (multiple-value-bind (passed output results) (run-fixture system :update t)
          (rove:ok passed (unless passed output))
-         (rove:ok (= 28 (count-if (lambda (result) (typep result 'rove:passed-assertion))
+         (rove:ok (= 30 (count-if (lambda (result) (typep result 'rove:passed-assertion))
                                  (assertions-in results)))))
        (let ((bytes (fixture-bytes file)))
          (rove:ok (equalp bytes (sb-ext:string-to-octets (fixture-source package after)
                                                         :external-format :utf-8)))
          (asdf:load-system system :force t)
+         (rove:ok (run-fixture system :update t))
          (rove:ok (run-fixture system))
          (rove:ok (equalp bytes (fixture-bytes file))))))))
+
+#+sbcl
+(defun fixture-reads-to-eof-p (file package)
+  (handler-case
+      (let ((*package* (find-package package))
+            (*read-eval* nil))
+        (with-open-file (stream file :external-format :utf-8)
+          (loop until (eq (read stream nil stream) stream))
+          t))
+    ((or reader-error end-of-file) () nil)))
 
 #+sbcl
 (rove:deftest refuse-unsafe-literal-expectations
@@ -92,6 +108,11 @@
                       ("(ok (eq (gensym) 'old))" "gensym")
                       ("(ok (= (progn #+nil (error \"discarded\") 7) 3))" "reader conditional")
                       ("(ok (= (progn #-nil 7) 3))" "reader conditional")
+                      ("(let ((x (list :new))) (ok (equal x '#1=(old))) '#1#)" "reader label")
+                      ("(let ((x \"new\")) (ok (equal x #1=\"old\")) #1#)" "reader label")
+                      ("(let ((x (list :new))) (ok (equal x '(#\\\" (#12=(old))))) '#12#)" "reader label")
+                      ("(let ((x (list :new))) '#2=(other) (ok (equal x '(#2# #1=(old)))) '#1#)"
+                       "reader label")
                       ("(dolist (actual '(3 7)) (ok (= actual 3)))" "conflicting values")
                       ("(let ((actual 7)) (ok (= actual 3)))" "changed since" :edited)))
     (destructuring-bind (form reason &optional edited) scenario
@@ -109,7 +130,8 @@
                        (t (run-fixture system :update t)))
                (rove:ng passed)
                (rove:ok (search reason output) output))
-             (rove:ok (equalp bytes (fixture-bytes file))))))))))
+             (rove:ok (equalp bytes (fixture-bytes file)))
+             (rove:ok (fixture-reads-to-eof-p file package)))))))))
 
 #+sbcl
 (rove:deftest refuse-literal-expectations-without-load-form
@@ -139,6 +161,7 @@
   (call-with-fixture
    "(deftest checks
   (let ((actual \"new\")) (ok (equal actual \"old\")))
+  (let ((actual \"new\")) (ok (equal actual #1=\"old\")) #1#)
   (let ((actual \"new\")) (ok (equalp \"old\" actual)))
   (let ((actual \"new\")) (ok (string= actual \"old\")))
   (let ((actual 7)) (ok (= actual 3)))
@@ -152,7 +175,8 @@
            (dolist (predicate '("EQUAL " "EQUALP " "STRING= " "= " "EQL " "EQ "))
              (rove:ok (search (concatenate 'string "(" predicate) output) output))
            (rove:ok (search "1 of 1 test failed" output) output)
-           (rove:ng (search "Snapshot" output))))
+           (rove:ng (search "Snapshot" output))
+           (rove:ng (search "reader label" output))))
        (rove:ok (equalp bytes (fixture-bytes file)))))))
 
 #+sbcl
