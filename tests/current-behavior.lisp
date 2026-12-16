@@ -67,7 +67,7 @@ sample
 
 Summary:
   1 test failed.
-    - SAMPLE
+    - rove-behavior-bad::sample
 ")
     (:dot "...
 

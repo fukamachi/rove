@@ -14,6 +14,7 @@
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
                "rove/tests/summary"
+               "rove/tests/summary-deftest-names"
                "rove/tests/current-behavior"
                "rove/tests/model"
                "rove/tests/snapshot"
