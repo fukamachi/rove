@@ -140,5 +140,5 @@
       (when system-names
         (apply #'run system-names args)))))
 
-;; Enable the default reporter
-(use-reporter *default-reporter*)
+(unless *stats*
+  (use-reporter *default-reporter*))

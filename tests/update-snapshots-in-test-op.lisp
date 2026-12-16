@@ -33,8 +33,9 @@
                (asdf:load-asd definition)
                (setf fasl (asdf:output-file
                            'asdf:compile-op
-                           (asdf:find-component (if inferred subsystem system)
-                                                (if inferred "lisp" file-name))))
+                           (if inferred
+                               (first (asdf:component-children (asdf:find-system subsystem)))
+                               (asdf:find-component system file-name))))
                (funcall function system definition source fasl))
           (when inferred
             (asdf:clear-system subsystem))
@@ -95,6 +96,8 @@
          (rove:ok (probe-file fasl))
          (check-test-op system t :update t)
          (check-rewritten-literals source)
+         (when (uiop:version< (asdf:asdf-version) "3.3")
+           (sleep 1.1d0))
          (let ((updated (rove/tests/snapshot::fixture-bytes source))
                (date (file-write-date source)))
            (check-test-op system t)
