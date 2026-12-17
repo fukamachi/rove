@@ -16,6 +16,9 @@
                 #:snapshot-form-text
                 #:literal-replacement
                 #:literal-snapshot-failure)
+  #+sbcl
+  (:import-from #:rove/core/backtrace #:capture-stack)
+  #-sbcl
   (:import-from #:dissect
                 #:stack)
   (:export #:*debug-on-error*
@@ -195,7 +198,8 @@
         ((error (lambda (condition)
                   (let ((result *fail*)
                         (arguments (reverse (inspection-arguments inspection)))
-                        (stacks (dissect:stack))
+                        (stacks #+sbcl (capture-stack)
+                                #-sbcl (dissect:stack))
                         (duration (rove/core/stats::calc-duration start)))
                     (multiple-value-bind (desc class-fn) (funcall recording-options)
                       (%okng-record form result arguments steps stacks condition duration

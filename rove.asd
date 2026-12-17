@@ -25,6 +25,7 @@
                "rove/tests/cli-json"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
+               "rove/tests/drop-dissect"
                "rove/tests/model"
                "rove/tests/snapshot"
                "rove/tests/update-snapshots-in-test-op"

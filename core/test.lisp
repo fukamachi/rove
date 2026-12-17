@@ -13,6 +13,9 @@
                 #:definition-name
                 #:definition-timeout
                 #:find-test-definition)
+  #+sbcl
+  (:import-from #:rove/core/backtrace #:capture-stack)
+  #-sbcl
   (:import-from #:dissect
                 #:stack)
   (:import-from #:rove/core/marks
@@ -79,7 +82,8 @@
                                           (make-instance 'failed-assertion
                                                          :form t
                                                          :reason e
-                                                         :stacks (dissect:stack)
+                                                         :stacks #+sbcl (capture-stack)
+                                                                 #-sbcl (dissect:stack)
                                                          :labels (and *stats*
                                                                       (stats-context-labels *stats*))
                                                          :desc "Raise an error while testing."))

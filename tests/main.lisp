@@ -57,6 +57,7 @@
   (system-packages-finds-a-package-recorded-under-its-fasl)
   (assert (rove:run :rove/tests/current-behavior))
   (assert (rove:run :rove/tests/cheaper-ok))
+  (assert (rove:run :rove/tests/drop-dissect))
   (assert (rove:run :rove/tests/model))
   (assert (rove:run :rove/tests/marks))
   (assert (rove:run :rove/tests/no-suite-warning))
