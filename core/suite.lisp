@@ -41,12 +41,14 @@
 
 (defvar *last-suite-report* nil)
 
-(defparameter *rove-standard-output* nil)
-(defparameter *rove-error-output* nil)
+(defvar *rove-standard-output* nil)
+(defvar *rove-error-output* nil)
 
 (defvar *warn-on-empty-system* nil)
 
 (defvar *verbose-system-load* nil)
+
+(defvar *capture-system-load-output* nil)
 
 (defvar *started-systems* nil)
 
@@ -61,11 +63,26 @@
     (declare (ignore stats))
     (funcall function)))
 
+(defun find-test-system (system)
+  (call-with-report-phase *stats* :load (string-downcase system) nil
+                          (lambda () (asdf:find-system system))))
+
+(defun load-test-system (system)
+  (let ((system-name (asdf:component-name system)))
+    #+quicklisp
+    (if *verbose-system-load*
+        (ql:quickload system-name :verbose t :prompt nil)
+        (ql:quickload system-name :silent (not *capture-system-load-output*)))
+    (cond (*update-snapshots*
+           (asdf:load-system system-name :force (system-load-force system)))
+          #-quicklisp
+          (t (asdf:load-system system-name)))))
+
 (defgeneric run-system (system)
   (:method ((system symbol))
-    (run-system (asdf:find-system system)))
+    (run-system (find-test-system system)))
   (:method ((system string))
-    (run-system (asdf:find-system system)))
+    (run-system (find-test-system system)))
   (:method ((system asdf:system))
     (when *started-systems*
       (setf (gethash (asdf:component-name system) *started-systems*) t))
@@ -76,14 +93,8 @@
       (call-with-system-load-output
        *stats*
        (lambda ()
-         #+quicklisp
-         (if *verbose-system-load*
-             (ql:quickload system-name :verbose t :prompt nil)
-             (ql:quickload system-name :silent t))
-         (cond (*update-snapshots*
-                (asdf:load-system system-name :force (system-load-force system)))
-               #-quicklisp
-               (t (asdf:load-system system-name)))))
+         (call-with-report-phase *stats* :load system-name nil
+                                 (lambda () (load-test-system system)))))
 
       (system-tests-begin *stats* system)
       (flet ((run-and-count-suite (suite)

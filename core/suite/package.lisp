@@ -8,6 +8,7 @@
   (:import-from #:rove/core/stats
                 #:*stats*
                 #:stats-context
+                #:call-with-report-phase
                 #:stats-results
                 #:with-context
                 #:suite-begin
@@ -215,7 +216,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
             (unwind-protect
                  (progn
                    (when (suite-setup suite)
-                     (funcall (suite-setup suite)))
+                     (call-with-report-phase *stats* :setup suite-name nil (suite-setup suite)))
                    (dolist (test tests)
                      (unwind-protect
                          (progn
@@ -225,7 +226,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
                        (mapc #'run-hook (reverse (suite-after-hooks suite)))
                        (mapc #'funcall (reverse *after-test-hooks*)))))
               (when (suite-teardown suite)
-                (funcall (suite-teardown suite)))))
+                (call-with-report-phase *stats* :teardown suite-name nil (suite-teardown suite)))))
         (quit-early ()))
       (suite-finish *stats* suite-name))
     (when (toplevel-stats-p *stats*)

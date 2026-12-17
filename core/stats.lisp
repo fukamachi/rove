@@ -17,6 +17,7 @@
            #:stats-pending-tests
            #:context-test-count
            #:record
+           #:call-with-report-phase
            #:plan
            #:test-begin
            #:test-finish
@@ -131,6 +132,11 @@
   (or (subtypep class 'failed-assertion)
       (and (stats-expect-failure-p context)
            (subtypep class 'passed-assertion))))
+
+(defgeneric call-with-report-phase (stats phase target file function)
+  (:method (stats phase target file function)
+    (declare (ignore stats phase target file))
+    (funcall function)))
 
 (defgeneric record (stats object)
   (:method ((stats stats) (object passed))

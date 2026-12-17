@@ -62,7 +62,8 @@ The target can be an ASDF system name, an `.asd` file, or a `.lisp` file.
 The default `quiet` reporter prints `ERROR` lines for failures and a `TOTAL`
 line with the log path. The log captures output from loading, compiling, and
 running the tests. Use `-r spec` or `--reporter dot` to show progress and load
-output on the terminal. Use `--disable-colors` to turn off colors.
+output on the terminal. Use `-r json` or `--reporter json` for JSON Lines on
+standard output. Use `--disable-colors` to turn off colors.
 If an error stops the invocation after Rove has reported a failure, an
 `ERROR <reason>` line follows the quiet `TOTAL` line and the exit code is `1`.
 This includes failures reported during loading, in an earlier run, or in the
@@ -252,6 +253,7 @@ Evaluates before/after running a each test in the package.
 (run :myapp/tests :style :spec)                 ; Detailed test output.
 (run :myapp/tests :style :dot)                  ; One-dot-per-test output.
 (run :myapp/tests :style :quiet)                ; Failure lines and a final total.
+(run :myapp/tests :style :json)                 ; JSON Lines for programs.
 (run :myapp/tests :style :none)                 ; Minimal test output with filenames only.
 (run :myapp/tests :marks '(not :slow))
 (run :myapp/tests :shard 0 :shards 4)
@@ -260,6 +262,28 @@ Evaluates before/after running a each test in the package.
 
 `:quiet` prints one `ERROR` line per failure and ends with a `TOTAL` line.
 The `log:` path on that line contains standard output and standard error from the tests.
+
+With `:json`, each line on standard output is one JSON object. The last object
+has `type` equal to `"total"`. The CLI writes one total per invocation, including
+when an error stops it before any tests run. Standard output and standard error
+from compilation, loading, and tests go to the file named by `log`.
+
+| Record `type` | Fields |
+| --- | --- |
+| `fail`, `error`, `timeout` | `package`, `test`, `descriptions` (an array of enclosing testing descriptions), `file`, `line`, and `form`. Assertion records also include `description` and `values`. Errors include `condition`, and errors signalled by suite setup or teardown include `phase`. |
+| `plan-mismatch` | The same location and test fields, plus `planned` and `actual` counts. |
+| `load-error` | `system` (the requested system or file), `condition`, and `file`. |
+| `total` | `tests` (passed plus failed), `passed`, `failed`, `skipped`, elapsed `seconds`, boolean `ok`, and the `log` path. |
+
+Package and test names are lowercase. The test name is unqualified and is
+`null` outside a deftest. Unavailable package, form, file, and line fields are
+also `null`. Forms are Lisp text. The `values` array holds objects with `form`
+and `value` keys. String values are preserved as recorded, other Lisp values
+are printed in full, and conditions are objects with `type` and a `message`
+printed with `princ`. The number of failure lines can differ from `failed`,
+which counts failed deftests. For `rove:run`, `ok` reflects its return value
+and is false if the run exits with an error. For the CLI, `ok` reflects exit
+status zero.
 
 `:shard` / `:shards` split the selected tests across CI jobs. Each test is assigned to a shard by a hash of its name, so the split is stable across runs and balanced across suites. `shard` must be an integer with `0 <= shard < shards` (convert 1-based CI indices yourself). Suites with no selected tests are skipped entirely, including `setup` / `teardown`.
 

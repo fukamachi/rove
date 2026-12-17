@@ -22,6 +22,7 @@
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
                "rove/tests/cli-entry"
+               "rove/tests/cli-json"
                "rove/tests/current-behavior"
                "rove/tests/model"
                "rove/tests/snapshot"
