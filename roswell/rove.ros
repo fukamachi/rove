@@ -91,7 +91,7 @@ exec ros -Q -- $0 "$@"
   (format *error-output* "~&Usage: rove [option...] test-file
 
 Options:
-    -r, --reporter REPORTER-NAME    Reporter style (one of \"spec\", \"dot\", or \"none\")
+    -r, --reporter REPORTER-NAME    Reporter style (spec, quiet, dot, jsonl, or none)
     --disable-colors                Turn off colors
     --update-snapshots              Rewrite differing inline snapshot literals
 "))

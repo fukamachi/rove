@@ -49,9 +49,21 @@
         (rove:*enable-colors* nil)
         (rove:*update-snapshots* update)
         result output)
-    (setf output (with-output-to-string (*standard-output*)
-                   (setf result (multiple-value-list (funcall entry target :style style)))))
+    (setf output (with-output-to-string (stream)
+                   (let ((*standard-output* stream)
+                         (rove/core/suite:*rove-standard-output* stream)
+                         (rove:*report-stream* stream))
+                     (setf result (multiple-value-list (funcall entry target :style style))))))
     (values (first result) output (second result))))
+
+(rove:deftest captures-fixture-print-output
+  (call-with-fixture
+   "(deftest prints-marker (ok t) (write-line \"FIXTURE-PRINT-MARKER\"))"
+   (lambda (file package system fasl)
+     (declare (ignore file package fasl))
+     (multiple-value-bind (passed output) (run-fixture system)
+       (rove:ok passed)
+       (rove:ok (search "FIXTURE-PRINT-MARKER" output))))))
 
 (rove:deftest compare-snapshots
   (call-with-fixture

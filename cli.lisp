@@ -362,7 +362,7 @@
 (defun run-cli (arguments)
   (let ((invocation nil)
         (plain-list-p nil)
-        (rove:*default-reporter* :quiet)
+        (rove:*default-reporter* (rove::resolve-default-reporter))
         (rove:*last-suite-report* nil)
         (rove:*report-stream* (make-synonym-stream '*standard-output*))
         (rove/core/suite::*started-systems* (make-hash-table :test 'equal))
@@ -383,9 +383,10 @@
                       (:quiet (rove/reporter/quiet::make-quiet-invocation
                                (if plain-list-p (make-broadcast-stream) *standard-output*)))
                       (:jsonl (rove/reporter/jsonl::make-jsonl-invocation *standard-output*))
-                      (t (make-instance 'rove/reporter::report-invocation
-                                        :run-style rove:*default-reporter*
-                                        :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))
+                      (otherwise
+                       (make-instance 'rove/reporter::report-invocation
+                                      :run-style rove:*default-reporter*
+                                      :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))
               (run-invocation target invocation parse-error options *standard-output*))
           (error (condition)
             (values 2 condition)))
