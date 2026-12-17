@@ -12,7 +12,7 @@
 (in-package #:rove/cli)
 
 (defstruct cli-options
-  list-tests matcher marks shard shards timeout durations)
+  list-tests matcher marks shard shards timeout durations failed-file rerun)
 
 (defun reject-reader-label (stream subchar argument)
   (declare (ignore stream subchar argument))
@@ -31,11 +31,18 @@
         (error "Unexpected text after ~S." value))
       value)))
 
-(defun parse-option-value (options option text)
+(defun parse-option-value (options option text directory)
   (unless text
     (error "Missing value after ~A." option))
   (handler-case
       (cond
+        ((member option '("--failed-file" "--rerun") :test #'string=)
+         (when (zerop (length text))
+           (error "Expected a file path."))
+         (let ((path (merge-pathnames text directory)))
+           (if (string= option "--failed-file")
+               (setf (cli-options-failed-file options) path)
+               (setf (cli-options-rerun options) path))))
         ((string= option "--match")
          (setf (cli-options-matcher options)
                (rove::compile-wild-card (string-downcase text) :whole-string t)))
@@ -67,32 +74,43 @@
 (defun parse-arguments (arguments)
   (let ((colors rove:*enable-colors*)
         (options (make-cli-options))
-        (target nil))
+        (directory (uiop:getcwd))
+        (target nil)
+        (parse-error nil))
     (loop for argument = (pop arguments)
           while argument
-          do (cond
-               ((member argument '("-r" "--reporter") :test #'string=)
-                (let ((name (pop arguments)))
-                  (unless name
-                    (error "Missing reporter after ~A." argument))
-                  (setf rove:*default-reporter*
-                        (or (find name '(:quiet :spec :dot :json) :test #'string-equal)
-                            (error "Unknown reporter ~S." name)))))
-               ((string= argument "--disable-colors")
-                (setf colors nil))
-               ((string= argument "--list")
-                (setf (cli-options-list-tests options) t))
-               ((member argument '("--match" "--marks" "--shard" "--timeout" "--durations")
-                        :test #'string=)
-                (parse-option-value options argument (pop arguments)))
-               ((uiop:string-prefix-p "-" argument)
-                (error "Unknown option ~S." argument))
-               (target
-                (error "Unexpected argument ~S. Supply one test target." argument))
-               (t (setf target argument))))
-    (unless (and target (plusp (length target)))
-      (error "Missing test target. Supply a system name, .asd file, or .lisp file."))
-    (values target colors options)))
+          for reporter-p = (member argument '("-r" "--reporter") :test #'string=)
+          for value-option-p = (member argument '("--match" "--marks" "--shard" "--timeout"
+                                                   "--durations" "--failed-file" "--rerun")
+                                       :test #'string=)
+          for value = (when (or reporter-p value-option-p) (pop arguments))
+          when (or (null parse-error) (string= argument "--failed-file"))
+            do (handler-case
+                   (cond
+                     (reporter-p
+                      (unless value
+                        (error "Missing reporter after ~A." argument))
+                      (setf rove:*default-reporter*
+                            (or (find value '(:quiet :spec :dot :json) :test #'string-equal)
+                                (error "Unknown reporter ~S." value))))
+                     ((string= argument "--disable-colors")
+                      (setf colors nil))
+                     ((string= argument "--list")
+                      (setf (cli-options-list-tests options) t))
+                     (value-option-p
+                      (parse-option-value options argument value directory))
+                     ((uiop:string-prefix-p "-" argument)
+                      (error "Unknown option ~S." argument))
+                     (target
+                      (error "Unexpected argument ~S. Supply one test target." argument))
+                     (t (setf target argument)))
+                 (error (condition)
+                   (unless parse-error (setf parse-error condition)))))
+    (unless (or parse-error (and target (plusp (length target))))
+      (setf parse-error (make-condition 'simple-error
+                                       :format-control
+                                       "Missing test target. Supply a system name, .asd file, or .lisp file.")))
+    (values target colors options parse-error)))
 
 (defun load-system (name)
   #+quicklisp (ql:quickload name :verbose t :prompt nil)
@@ -159,7 +177,8 @@
     (run-target target))
   (values nil nil))
 
-(defun finish-invocation (target invocation condition interrupted-reporter list-tests filtered-p)
+(defun finish-invocation (target invocation condition interrupted-reporter
+                          allow-empty-p filtered-p unknown-name)
   (let* ((interrupted-run-p
            (and condition
                 (not (eq interrupted-reporter (rove/reporter::invocation-load-stats invocation)))))
@@ -170,9 +189,14 @@
          (failed (or (some #'failed-result-p results)
                      (and (typep invocation 'rove/reporter/json::json-invocation)
                           (rove/reporter/json::invocation-plan-mismatch-p invocation)))))
-    (cond ((and condition (not failed))
+    (cond ((and unknown-name (or (null condition) failed))
+           (values 2 (make-condition 'simple-error
+                                     :format-control "Unknown deftest ~S in rerun file for ~S.~@[ ~A~]"
+                                     :format-arguments (list unknown-name target condition))
+                   results))
+          ((and condition (not failed))
            (values 2 condition results))
-          ((and (null results) (not failed) (not list-tests))
+          ((and (null results) (not failed) (not allow-empty-p))
            (values 2 (make-condition 'simple-error
                                      :format-control (if filtered-p
                                                          "No tests match the selection for ~S."
@@ -217,18 +241,69 @@
             repeat limit
             do (emit-test-record invocation stream label "duration" (/ duration 1000))))))
 
+(defparameter *rerun-all-line* (format nil "~Cfailure outside a deftest or incomplete run" #\Tab))
+
+(defun read-rerun-file (path)
+  (when path
+    (unless (uiop:file-exists-p path)
+      (error "Rerun file ~S does not exist." (namestring path)))
+    (let ((names (make-hash-table :test 'equal)))
+      (dolist (line (uiop:read-file-lines path :external-format :utf-8) names)
+        (when (string= line *rerun-all-line*)
+          (return-from read-rerun-file nil))
+        (setf (gethash line names) nil)))))
+
+(defun unknown-rerun-name (names)
+  (when names
+    (loop for name being the hash-key of names using (hash-value seen)
+          unless seen return name)))
+
+(defun rerun-selected-p (name names)
+  (or (null names)
+      (let ((label (rove/reporter/quiet::qualified-name name)))
+        (when (nth-value 1 (gethash label names))
+          (setf (gethash label names) t)))))
+
+(defun write-failed-file (path status condition results list-tests)
+  (when path
+    (let ((names (make-hash-table :test 'equal))
+          (rerun-all-p (or condition (= status 2) list-tests)))
+      (labels ((collect-failure (result)
+                 (when (failed-result-p result)
+                   (let ((definition (and (typep result 'rove/core/result:test)
+                                          (rove:test-definition result))))
+                     (cond (definition
+                            (setf (gethash (rove/reporter/quiet::qualified-name
+                                            (rove:definition-name definition))
+                                           names)
+                                  t))
+                           ((and (typep result 'rove/core/result:test)
+                                 (rove:failed-tests result))
+                            (mapc #'collect-failure (rove:failed-tests result)))
+                           (t (setf rerun-all-p t)))))))
+        (mapc #'collect-failure results))
+      (with-open-file (stream path :direction :output :if-exists :supersede
+                                   :external-format :utf-8)
+        (when (or rerun-all-p (and (= status 1) (zerop (hash-table-count names))))
+          (write-line *rerun-all-line* stream))
+        (dolist (name (sort (loop for name being the hash-key of names collect name) #'string<))
+          (write-line name stream))))))
+
 (defun run-selected-target (target invocation options stream)
-  (let* ((list-tests (cli-options-list-tests options))
+  (let* ((rerun-names (read-rerun-file (cli-options-rerun options)))
+         (list-tests (cli-options-list-tests options))
          (limit (cli-options-durations options))
          (durations (when (and (not list-tests) limit (plusp limit))
                       (make-hash-table :test 'eq)))
          (listed (when list-tests (make-hash-table :test 'eq)))
          (filtered-p nil)
          (rove/core/suite/package::*test-filter*
-           (when (or list-tests (cli-options-matcher options)
+           (when (or list-tests rerun-names (cli-options-matcher options)
                      (cli-options-marks options) (cli-options-shards options))
              (lambda (name)
-               (cond ((not (matches-selection-p name options)) (setf filtered-p t) nil)
+               (cond ((not (and (rerun-selected-p name rerun-names)
+                                (matches-selection-p name options)))
+                      (setf filtered-p t) nil)
                      (listed (setf (gethash name listed) (test-label name)) nil)
                      (t t)))))
          (rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*))
@@ -247,7 +322,10 @@
           (dolist (label (sort labels #'string< :key #'qualified-label))
             (emit-test-record invocation stream label "test"))))
       (emit-durations invocation stream durations limit)
-      (finish-invocation target invocation condition interrupted-reporter list-tests filtered-p))))
+      (finish-invocation target invocation condition interrupted-reporter
+                         (or list-tests (and rerun-names (zerop (hash-table-count rerun-names))))
+                         filtered-p
+                         (unknown-rerun-name rerun-names)))))
 
 (defun run-invocation (target invocation parse-error options stream)
   (rove/reporter::call-with-report-invocation
@@ -261,6 +339,11 @@
                  (t (handler-case
                         (run-selected-target target invocation options stream)
                       (error (condition) (values 2 condition)))))
+         (handler-case
+             (write-failed-file (cli-options-failed-file options) status condition results
+                                (cli-options-list-tests options))
+           (error (write-error)
+             (setf status 2 condition write-error)))
          (cond ((typep invocation 'rove/reporter/json::json-invocation)
                 (rove/reporter/json::finish-json-invocation invocation results (zerop status) condition))
                ((and (/= status 2) (not (cli-options-list-tests options)))
@@ -286,9 +369,9 @@
     (multiple-value-bind (status condition)
         (handler-case
             (multiple-value-bind (target rove:*enable-colors* options parse-error)
-                (handler-case (parse-arguments arguments)
-                  (error (condition) (values nil nil nil condition)))
+                (parse-arguments arguments)
               (when (and parse-error (not (eq rove:*default-reporter* :json)))
+                (write-failed-file (cli-options-failed-file options) 2 parse-error nil nil)
                 (error parse-error))
               (setf plain-list-p (and options (cli-options-list-tests options)
                                       (not (eq rove:*default-reporter* :json))))

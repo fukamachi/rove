@@ -65,4 +65,5 @@
   (assert (rove:run :rove/tests/cli-entry))
   (assert (rove:run :rove/tests/cli-json))
   (assert (rove:run :rove/tests/cli-select))
+  (assert (rove:run :rove/tests/cli-rerun))
   (assert (rove:run :rove/tests/snapshot)))
