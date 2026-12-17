@@ -6,12 +6,12 @@
   (:import-from #:rove/core/stats)
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet)
+  (:import-from #:rove/reporter/jsonl)
   (:export #:main))
 (in-package #:rove/cli)
 
 (defun parse-arguments (arguments)
-  (let ((reporter :quiet)
-        (colors rove:*enable-colors*)
+  (let ((colors rove:*enable-colors*)
         (target nil))
     (loop for argument = (pop arguments)
           while argument
@@ -20,8 +20,8 @@
                 (let ((name (pop arguments)))
                   (unless name
                     (error "Missing reporter after ~A." argument))
-                  (setf reporter
-                        (or (find name '(:quiet :spec :dot) :test #'string-equal)
+                  (setf rove:*default-reporter*
+                        (or (find name '(:quiet :spec :dot :jsonl) :test #'string-equal)
                             (error "Unknown reporter ~S." name)))))
                ((string= argument "--disable-colors")
                 (setf colors nil))
@@ -32,7 +32,7 @@
                (t (setf target argument))))
     (unless (and target (plusp (length target)))
       (error "Missing test target. Supply a system name, .asd file, or .lisp file."))
-    (values target reporter colors)))
+    (values target colors)))
 
 (defun load-system (name)
   #+quicklisp (ql:quickload name :verbose t :prompt nil)
@@ -41,25 +41,34 @@
 (defun failed-result-p (result)
   (typep result 'rove:failed))
 
+(defun test-system (name)
+  (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :test-op name nil
+                                          (lambda () (asdf:test-system name))))
+
 (defun run-asd (path)
-  (asdf:load-asd path)
   (let ((name (pathname-name path)))
-    (load-system name)
+    (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :load name path
+                                            (lambda () (asdf:load-asd path)))
+    (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :load name nil
+                                            (lambda () (load-system name)))
     (let ((system (asdf:find-system name)))
-      (asdf:test-system name)
+      (test-system name)
       (unless (gethash (asdf:component-name system) rove/core/suite::*started-systems*)
         (rove:run system)))))
 
 (defun run-lisp (path)
-  (let ((packages (let ((*package* (find-package :cl-user)))
-                    (rove/core/suite/package:load-test-file-packages path))))
+  (let ((packages (rove/core/stats:call-with-report-phase
+                   rove/core/stats:*stats* :load (namestring path) path
+                   (lambda ()
+                     (let ((*package* (find-package :cl-user)))
+                       (rove/core/suite/package:load-test-file-packages path))))))
     (dolist (package packages)
       (let ((suite (rove:find-suite package)))
         (when (and suite (rove:suite-tests suite))
           (rove:run-suite suite :style rove:*default-reporter*))))))
 
 (defun run-by-name (name)
-  (let ((system (asdf:find-system name))
+  (let ((system (rove/core/suite::find-test-system name))
         (empty nil))
     (handler-bind ((rove/core/suite::no-tests-found
                      (lambda (condition)
@@ -68,7 +77,7 @@
                          (setf empty t)))))
       (rove:run system))
     (when empty
-      (asdf:test-system name))))
+      (test-system name))))
 
 (defun run-target (target)
   (let* ((pathname (pathname target))
@@ -98,26 +107,36 @@
            (when (and interrupted-run-p (typep interrupted-reporter 'rove/reporter:reporter))
              (rove/reporter::summary-results interrupted-reporter)))
          (results (append (rove/reporter::invocation-results invocation) interrupted-results))
-         (failed (some #'failed-result-p results)))
+         (failed (or (some #'failed-result-p results)
+                     (and (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+                          (rove/reporter/jsonl::invocation-plan-mismatch-p invocation)))))
     (cond ((and condition (not failed))
-           (values 2 condition))
+           (values 2 condition results))
+          ((and (null results) (not failed))
+           (values 2 (make-condition 'simple-error :format-control "No tests found for ~S."
+                                                   :format-arguments (list target))))
           (t
-           (unless results
-             (error "No tests found for ~S." target))
-           (rove/reporter::finish-report-invocation invocation results)
-           (values (if failed 1 0) condition)))))
+           (unless (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+             (rove/reporter::finish-report-invocation invocation results))
+           (values (if failed 1 0) condition results)))))
 
-(defun run-invocation (target invocation)
+(defun run-invocation (target invocation parse-error)
   (rove/reporter::call-with-report-invocation
    invocation
    (lambda ()
-     (let ((*trace-output* (if (eq rove:*default-reporter* :quiet) *standard-output* *trace-output*)))
-       (handler-case
-           (multiple-value-bind (condition interrupted-reporter)
-               (run-target-catching-error target invocation)
-             (finish-invocation target invocation condition interrupted-reporter))
-         (error (condition)
-           (values 2 condition)))))))
+     (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :jsonl))
+                              *standard-output*
+                              *trace-output*)))
+       (multiple-value-bind (status condition results)
+           (cond (parse-error (values 2 parse-error))
+                 (t (handler-case
+                        (multiple-value-bind (condition interrupted-reporter)
+                            (run-target-catching-error target invocation)
+                          (finish-invocation target invocation condition interrupted-reporter))
+                      (error (condition) (values 2 condition)))))
+         (when (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+           (rove/reporter/jsonl::finish-jsonl-invocation invocation results (zerop status) condition))
+         (values status condition))))))
 
 (defun report-error (condition invocation)
   (format *error-output* "ERROR ~A~@[  log: ~A~]~%"
@@ -129,21 +148,26 @@
 
 (defun run-cli (arguments)
   (let ((invocation nil)
+        (rove:*default-reporter* :quiet)
         (rove:*last-suite-report* nil)
         (rove:*report-stream* (make-synonym-stream '*standard-output*))
         (rove/core/suite::*started-systems* (make-hash-table :test 'equal))
         (rove/core/suite::*verbose-system-load* t))
     (multiple-value-bind (status condition)
         (handler-case
-            (multiple-value-bind (target rove:*default-reporter* rove:*enable-colors*)
-                (parse-arguments arguments)
+            (multiple-value-bind (target rove:*enable-colors* parse-error)
+                (handler-case (parse-arguments arguments)
+                  (error (condition) (values nil nil condition)))
+              (when (and parse-error (not (eq rove:*default-reporter* :jsonl)))
+                (error parse-error))
               (setf invocation
-                    (if (eq rove:*default-reporter* :quiet)
-                        (rove/reporter/quiet::make-quiet-invocation *standard-output*)
-                        (make-instance 'rove/reporter::report-invocation
-                                       :run-style rove:*default-reporter*
-                                       :load-stats (rove/reporter::make-reporter rove:*default-reporter*))))
-              (run-invocation target invocation))
+                    (case rove:*default-reporter*
+                      (:quiet (rove/reporter/quiet::make-quiet-invocation *standard-output*))
+                      (:jsonl (rove/reporter/jsonl::make-jsonl-invocation *standard-output*))
+                      (t (make-instance 'rove/reporter::report-invocation
+                                        :run-style rove:*default-reporter*
+                                        :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))
+              (run-invocation target invocation parse-error))
           (error (condition)
             (values 2 condition)))
       (when condition
