@@ -161,11 +161,12 @@
          (failures (rove/core/result:failed-tests reporter))
          (failed (length failures))
          (skipped (length (rove/core/result:pending-tests reporter)))
+         (total (if (zerop failed) passed (+ passed failed skipped)))
          (seconds (/ (- (get-internal-real-time) (start-time reporter))
                      internal-time-units-per-second)))
     (dolist (failure failures)
       (report-failure reporter failure))
     (finish-output *standard-output*)
     (format stream "TOTAL ~D tests: ~D passed, ~D failed, ~D skipped (~,2Fs)  log: ~A~%"
-            (+ passed failed) passed failed skipped seconds (namestring (log-path reporter)))
+            total passed failed skipped seconds (namestring (log-path reporter)))
     (finish-output stream)))
