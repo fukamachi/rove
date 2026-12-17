@@ -3,7 +3,7 @@
   (:import-from #:rove/core/stats #:*stats*))
 (in-package #:rove/tests/quiet-reporter)
 
-(defun call-with-fixture (body function)
+(defun call-with-fixture (body function &key (preload t))
   (uiop:with-temporary-file (:pathname marker :prefix "rove-quiet-test-")
     (let* ((name (string-downcase (pathname-name marker)))
            (package-name (string-upcase name))
@@ -21,7 +21,7 @@
                        package-name package-name)
                (write-string body stream))
              (asdf:load-asd definition)
-             (asdf:load-system name)
+             (when preload (asdf:load-system name))
              (funcall function name))
         (asdf:clear-system name)
         (when (find-package package-name)
@@ -117,6 +117,25 @@
          (ok (some (lambda (line) (search "BROKEN-REPORT: <could not be printed>" line)) failures))
          (ok (some (lambda (line) (search "::slow: timeout 0.01s" line)) failures))
          (ok (some (lambda (line) (search "::plan-mismatch: planned 2 tests, ran 1" line)) failures)))))))
+
+(deftest quiet-preserves-reporter-on-reload
+  (call-with-fixture
+   "(load (asdf:system-relative-pathname \"rove\" \"main.lisp\"))
+    (deftest reload-failure (ok nil \"failure after reload\"))"
+   (lambda (system)
+     (multiple-value-bind (passed screen)
+         (capture-run (lambda () (run system :style :quiet)))
+       (let* ((lines (output-lines screen))
+              (failure (first lines))
+              (total (second lines)))
+         (when total (read-run-log total))
+         (ok (null passed))
+         (ok (= 2 (length lines)) (format nil "Expected ERROR and TOTAL, got ~S" screen))
+         (ok (and failure
+                  (eql 0 (search (format nil "ERROR ~A::reload-failure" system) failure))
+                  (search "failure after reload" failure)))
+         (ok (and total (eql 0 (search "TOTAL 1 tests: 0 passed, 1 failed, 0 skipped (" total)))))))
+   :preload nil))
 
 (deftest quiet-expected-failure
   (call-with-fixture
