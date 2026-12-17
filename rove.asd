@@ -28,6 +28,7 @@
                "rove/tests/cli-rerun"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
+               "rove/tests/drop-dissect"
                "rove/tests/stream-write-string"
                "rove/tests/model"
                "rove/tests/snapshot"

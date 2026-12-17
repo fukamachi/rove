@@ -7,6 +7,8 @@
         #:rove/misc/color)
   (:import-from #:rove/core/snapshot
                 #:snapshot-failure-p)
+  #-sbcl
+  (:import-from #:dissect #:present-object)
   (:export #:format-failure-tests
            #:package-qualified-name))
 (in-package #:rove/utils/reporter)
@@ -134,7 +136,9 @@
                                  (ignore-errors
                                   (loop repeat 15
                                         for stack in (assertion-stacks f)
-                                        do (princ (color-text :gray (dissect:present-object stack nil)) stream)
+                                        for text = #+sbcl stack
+                                                   #-sbcl (present-object stack nil)
+                                        do (princ (color-text :gray text) stream)
                                            (fresh-line stream))))))))))))))
   (fresh-line stream)
   (unless (= 0 (length pending-tests))
