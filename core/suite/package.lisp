@@ -70,6 +70,8 @@ suite, in addition to per-suite DEFHOOK :after hooks. Each runs in the per-test
 UNWIND-PROTECT cleanup, so they execute even when the test errors. Intended for
 global per-test cleanup, e.g. quiescing background threads between tests.")
 
+(defvar *test-filter* nil)
+
 (defvar *shard* nil)
 (defvar *shard-count* nil)
 
@@ -191,6 +193,9 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
       (mix (symbol-name name)))
     (mod hash shards)))
 
+(defun test-in-shard-p (name shard shards)
+  (= (test-shard name shards) shard))
+
 (defun selected-suite-tests (suite)
   (let ((tests (suite-tests suite)))
     (when *mark-expr*
@@ -198,9 +203,11 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (when *shard-count*
       (check-shard *shard* *shard-count*)
       (setf tests (remove-if-not (lambda (test)
-                                   (= (test-shard test *shard-count*) *shard*))
+                                   (test-in-shard-p test *shard* *shard-count*))
                                  tests)))
-    tests))
+    (if *test-filter*
+        (remove-if-not *test-filter* tests)
+        tests)))
 
 (defgeneric run-suite-tests (suite)
   (:method (suite)
@@ -212,7 +219,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
          (tests (selected-suite-tests suite)))
     (when (toplevel-stats-p *stats*)
       (initialize *stats*))
-    (unless (and (null tests) (or *mark-expr* *shard-count*))
+    (unless (and (null tests) (or *mark-expr* *shard-count* *test-filter*))
       (suite-begin *stats* suite-name)
       (handler-case
           (with-context (context :name suite-name :kind :suite)
@@ -221,13 +228,14 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
                    (when (suite-setup suite)
                      (call-with-report-phase *stats* :setup suite-name nil (suite-setup suite)))
                    (dolist (test tests)
-                     (unwind-protect
-                         (progn
-                           (mapc #'funcall (reverse *before-test-hooks*))
-                           (mapc #'run-hook (reverse (suite-before-hooks suite)))
-                           (funcall (get-test test)))
-                       (mapc #'run-hook (reverse (suite-after-hooks suite)))
-                       (mapc #'funcall (reverse *after-test-hooks*)))))
+                     (let ((*test-filter* nil))
+                       (unwind-protect
+                           (progn
+                             (mapc #'funcall (reverse *before-test-hooks*))
+                             (mapc #'run-hook (reverse (suite-before-hooks suite)))
+                             (funcall (get-test test)))
+                         (mapc #'run-hook (reverse (suite-after-hooks suite)))
+                         (mapc #'funcall (reverse *after-test-hooks*))))))
               (when (suite-teardown suite)
                 (call-with-report-phase *stats* :teardown suite-name nil (suite-teardown suite)))))
         (quit-early ()))

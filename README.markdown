@@ -75,6 +75,33 @@ interrupted run.
   Examples include invalid arguments, a load error, a setup or hook error, or
   an empty test suite.
 
+| Option | Behavior |
+| --- | --- |
+| `--list` | List the selected deftests as lowercase `package::name` lines. Rove loads the target to discover tests and skips suite hooks and test bodies. An empty list succeeds. |
+| `--marks EXPR` | Filter with the same mark expression as `rove:run :marks`, for example `--marks '(and :db (not :slow))'`. |
+| `--shard I/N` | Run shard `I` of `N` with the same assignment as `rove:run :shard I :shards N`. The index is zero-based and must satisfy `0 <= I < N`. |
+| `--timeout SECONDS` | Set a positive default timeout per deftest, for example `--timeout 0.5`. A deftest's own `:timeout` takes precedence. Quiet timeout failures show the limit in the `ERROR` line. |
+| `--durations N` | Show up to `N` deftests with their elapsed seconds, slowest first. Each deftest appears once per CLI invocation, using its longest elapsed time if it ran more than once. Use `0` for no duration lines. Quiet output uses `DURATION package::name SECONDSs` lines before `TOTAL`. Spec and dot append those lines after their normal output. |
+
+Selection options combine. When running tests, a selection that leaves no
+deftests exits with code `2` if Rove has reported no failure. Use `--list`
+to inspect a selection before running it. Invalid option values exit with
+code `2`.
+
+`--list` runs no deftest. If Rove runs the target's test-op (an `.asd` target,
+or a system name whose system has no deftests of its own), code in the test-op
+outside a deftest still runs. A passing `(ok ...)` there adds no output and
+the exit code is `0`. A failing one makes the exit code `1`; the default
+output is the same names with no failure line, and `-r jsonl` adds a
+`"type":"fail"` record.
+
+With `-r jsonl`, `--list` emits one `"type":"test"` record per selected deftest
+with `package` and `test` fields, then the usual `total` with zero tests run.
+`--durations` emits `"type":"duration"` records with `package`, `test`, and
+numeric `seconds` before the `total`. A timeout uses the usual `timeout`
+record with the limit in `form`. Marks and shard add no record types
+of their own.
+
 ## Installation
 
 ```common-lisp

@@ -184,6 +184,8 @@
   (truncate (- (get-internal-real-time) start)
             (/ internal-time-units-per-second 1000)))
 
+(defvar *deftest-finished-hook* nil)
+
 (defun finish-context (stats name description definition duration)
   (let* ((context (stats-context stats))
          (test (make-instance (if (passedp context) 'passed-test 'failed-test)
@@ -199,6 +201,8 @@
                               :failed (failed-tests context)
                               :pending (pending-tests context))))
     (leave-context stats)
+    (when (and definition *deftest-finished-hook*)
+      (funcall *deftest-finished-hook* test))
     (record stats test)))
 
 (defmacro with-context ((context &key name description definition kind expect-failure) &body body)

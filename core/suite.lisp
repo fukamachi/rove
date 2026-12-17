@@ -15,6 +15,7 @@
                 #:package-suite
                 #:all-suites
                 #:find-suite
+                #:*test-filter*
                 #:*before-test-hooks*
                 #:*after-test-hooks*)
   (:import-from #:rove/core/snapshot
@@ -152,4 +153,5 @@
   (call-with-suite
    (lambda ()
      (dolist (test test-functions)
-       (funcall test)))))
+       (let ((*test-filter* nil))
+         (funcall test))))))

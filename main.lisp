@@ -9,6 +9,7 @@
   (:import-from #:rove/core/suite
                 #:run-system-tests)
   (:import-from #:rove/core/suite/package
+                #:*test-filter*
                 #:*shard*
                 #:*shard-count*
                 #:check-shard)
@@ -79,10 +80,13 @@
 
 (defmethod run-test (test-name &key (style :spec))
   (let ((test (ensure-test test-name)))
+    (when (and *test-filter* (not (funcall *test-filter* test-name)))
+      (return-from run-test (values t nil)))
     (with-reporter style
       (begin-snapshot-run *stats*)
       (let ((result (testing nil
-                      (funcall test))))
+                      (let ((*test-filter* nil))
+                        (funcall test)))))
         (finish-snapshots *stats*)
         (when (some #'snapshot-failure-p (stats-results *stats*))
           (summarize *stats*))
@@ -90,7 +94,11 @@
                 result)))))
 
 (defmethod run-tests (test-names &key (style :spec))
-  (let ((tests (mapcar #'ensure-test test-names)))
+  (let* ((filter *test-filter*)
+         (tests (loop for name in test-names
+                      for test = (ensure-test name)
+                      when (or (null filter) (funcall filter name))
+                      collect test)))
     (with-reporter style
       (run-test-functions tests))))
 
