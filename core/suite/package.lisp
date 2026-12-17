@@ -30,6 +30,7 @@
            #:*shard-count*
            #:find-suite
            #:system-suites
+           #:load-test-file-packages
            #:get-test
            #:set-test
            #:remove-test
@@ -53,6 +54,8 @@
 
 (defvar *package-suites*
   (make-hash-table :test 'eq))
+
+(defvar *loaded-test-packages* nil)
 
 (defvar *before-test-hooks* nil
   "A list of functions of no arguments, each called before every test in every
@@ -137,12 +140,20 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   (check-type name symbol)
   (get name 'test))
 
+(defun load-test-file-packages (path)
+  (let ((file (truename path))
+        (*loaded-test-packages* (make-hash-table :test 'equal)))
+    (load file)
+    (nreverse (gethash file *loaded-test-packages*))))
+
 (defun set-test (name test-fn &optional definition)
   (check-type name symbol)
   (pushnew name (slot-value (package-suite *package*) '%tests)
            :test 'eq)
   (setf (get name 'test) test-fn)
   (set-test-definition definition name)
+  (when (and *loaded-test-packages* *load-truename*)
+    (pushnew *package* (gethash *load-truename* *loaded-test-packages*)))
   name)
 
 (defun remove-test (name)

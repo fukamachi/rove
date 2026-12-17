@@ -38,6 +38,42 @@ $ rove tests/request.lisp
 $ rove -r spec tests/request.lisp
 ```
 
+### Running from SBCL
+
+From an environment where ASDF can find Rove and your test system, run:
+
+```sh
+sbcl --noinform --non-interactive --eval '(require :asdf)' \
+  --eval '(handler-case
+              (let* ((*standard-output* (make-broadcast-stream))
+                     (*error-output* *standard-output*)
+                     (*trace-output* *standard-output*))
+                (asdf:load-system :rove/cli))
+            (error (condition)
+              (let ((reason (princ-to-string condition)))
+                (format *error-output* "ERROR loading rove/cli: ~A~%"
+                        (substitute #\Space #\Return
+                                    (substitute #\Space #\Newline reason))))
+              (uiop:quit 2)))' \
+  --eval '(rove/cli:main)' --end-toplevel-options my-app/tests
+```
+
+The target can be an ASDF system name, an `.asd` file, or a `.lisp` file.
+The default `quiet` reporter prints `ERROR` lines for failures and a `TOTAL`
+line with the log path. The log captures output from loading, compiling, and
+running the tests. Use `-r spec` or `--reporter dot` to show progress and load
+output on the terminal. Use `--disable-colors` to turn off colors.
+If an error stops the invocation after Rove has reported a failure, an
+`ERROR <reason>` line follows the quiet `TOTAL` line and the exit code is `1`.
+This includes failures reported during loading, in an earlier run, or in the
+interrupted run.
+
+- `0` means all tests passed.
+- `1` means a test or assertion failed.
+- `2` means an error stopped the invocation before any failure was reported.
+  Examples include invalid arguments, a load error, a setup or hook error, or
+  an empty test suite.
+
 ## Installation
 
 ```common-lisp

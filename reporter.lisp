@@ -5,6 +5,7 @@
                 #:stats
                 #:*stats*
                 #:stats-results)
+  (:import-from #:rove/core/suite)
   (:import-from #:rove/reporter/registry
                 #:get-reporter)
   (:import-from #:rove/core/result
@@ -34,6 +35,31 @@
   ((stream :initarg :stream
            :accessor reporter-stream)))
 
+(defclass report-invocation ()
+  ((load-stats :initarg :load-stats :reader invocation-load-stats)
+   (run-style :initarg :run-style :initform nil :reader invocation-run-style)
+   (load-result-entries :initform (make-hash-table :test 'eq)
+                        :reader invocation-load-result-entries)
+   (run-results :initform nil :accessor invocation-run-results)))
+
+(defvar *report-invocation* nil)
+
+(defun enclosing-run-invocation ()
+  (and *report-invocation*
+       (not (rove/core/stats::deftest-context-p *stats*))
+       *report-invocation*))
+
+(defmethod rove/core/suite::call-with-system-load-output :around ((reporter reporter) function)
+  (declare (ignore function))
+  (let ((invocation (enclosing-run-invocation))
+        (previous-results (stats-results reporter)))
+    (multiple-value-prog1 (call-next-method)
+      (when invocation
+        (let ((load-entries (invocation-load-result-entries invocation)))
+          (loop for entry on (stats-results reporter)
+                until (eq entry previous-results)
+                do (setf (gethash entry load-entries) t)))))))
+
 (defun group-result-p (object)
   (and (typep object 'test)
        (member (test-kind object) '(:system :suite))))
@@ -51,12 +77,37 @@
           collect object))
 
 (defun summary-results (reporter)
-  (let ((results (reverse (stats-results reporter))))
+  (let* ((load-entries (when *report-invocation*
+                         (invocation-load-result-entries *report-invocation*)))
+         (results (nreverse
+                   (loop for entry on (stats-results reporter)
+                         for result = (first entry)
+                         unless (and load-entries (gethash entry load-entries)
+                                     (not (typep result 'failed)))
+                           collect result))))
     (if (and (typep (first results) 'test)
              (not (test-definition (first results)))
              (null (rest results)))
         (open-groups (inner-results (first results)))
         (open-groups results))))
+
+(defun invocation-results (invocation)
+  (append (remove-if-not (lambda (result) (typep result 'failed))
+                         (reverse (stats-results (invocation-load-stats invocation))))
+          (loop for results in (reverse (invocation-run-results invocation))
+                append results)))
+
+(defun call-with-report-invocation (invocation function)
+  (let ((*report-invocation* nil))
+    (invoke-reporter
+     (invocation-load-stats invocation)
+     (lambda ()
+       (let ((*report-invocation* invocation))
+         (funcall function))))))
+
+(defgeneric finish-report-invocation (invocation results)
+  (:method (invocation results)
+    (declare (ignore invocation results))))
 
 (defmethod passed-tests ((reporter reporter))
   (if *single-test-summarize-preference*
@@ -77,7 +128,9 @@
       (call-next-method)))
 
 (defun make-reporter (style &key (stream *report-stream*))
-  (let ((class-name (get-reporter style)))
+  (let* ((invocation (enclosing-run-invocation))
+         (style (or (and invocation (invocation-run-style invocation)) style))
+         (class-name (get-reporter style)))
     (if class-name
         (make-instance class-name :stream stream)
         (let* ((package-name
@@ -108,13 +161,16 @@
   `(invoke-reporter (make-reporter ,reporter-style)
                     (lambda () ,@body)))
 
-(defgeneric invoke-reporter (repoter function))
+(defgeneric invoke-reporter (reporter function))
 (defmethod invoke-reporter (reporter function)
-  (let ((*stats* reporter)
+  (let ((*report-invocation* (enclosing-run-invocation))
+        (*stats* reporter)
         (bt2:*default-special-bindings*
           (append `((*stats* . ,*stats*))
                   bt2:*default-special-bindings*)))
-    (funcall function)))
+    (multiple-value-prog1 (funcall function)
+      (when *report-invocation*
+        (push (summary-results reporter) (invocation-run-results *report-invocation*))))))
 
 (defun use-reporter (style)
   (setf *stats* (make-reporter style)))

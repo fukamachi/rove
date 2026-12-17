@@ -309,6 +309,9 @@
 (defun toplevel-stats-p (stats)
   (null (slot-value stats 'contexts)))
 
+(defun deftest-context-p (stats)
+  (and stats (find :deftest (slot-value stats 'contexts) :key #'stats-kind)))
+
 (defun all-failed-assertions (stats)
   (loop for context in (cons stats
                              (slot-value stats 'contexts))
