@@ -26,6 +26,7 @@
                 #:load-system-for-snapshot-update
                 #:inferred-system-packages)
   (:export #:run-suite-tests
+           #:call-with-run-bail
            #:run-system
            #:run-test-functions
            #:all-suites
@@ -136,6 +137,16 @@
     (setf *last-suite-report* (stats-results *stats*))
     (values (passedp *stats*)
             (stats-results *stats*))))
+
+(defun call-with-run-bail (limit function)
+  (let ((*bail-state* (or (unless (rove/core/stats::deftest-context-p *stats*)
+                            *bail-state*)
+                          (when limit (make-bail-state limit)))))
+    (multiple-value-bind (passed results) (funcall function)
+      (let ((stopped (stopped-after)))
+        (if stopped
+            (values passed results (list :stopped-after stopped))
+            (values passed results))))))
 
 (defun run-system-tests (system-designators)
   (let ((*snapshot-compile-outputs* (when *update-snapshots*

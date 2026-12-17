@@ -69,6 +69,8 @@
       (funcall thunk)))
 
 (defun call-with-testing-with-options (desc name function &optional timeout definition)
+  (when (and definition (deftest-withheld-p))
+    (return-from call-with-testing-with-options nil))
   (test-begin *stats* desc)
   (unwind-protect
        (with-context (context :name (or name desc) :description desc

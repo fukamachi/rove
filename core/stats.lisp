@@ -21,6 +21,10 @@
            #:plan
            #:test-begin
            #:test-finish
+           #:*bail-state*
+           #:make-bail-state
+           #:stopped-after
+           #:deftest-withheld-p
            #:passedp
            #:with-context
            #:suite-begin
@@ -186,6 +190,22 @@
 
 (defvar *deftest-finished-hook* nil)
 
+(defstruct (bail-state (:constructor make-bail-state (limit)))
+  (limit 1 :type (integer 1))
+  (failures 0 :type (integer 0))
+  (withheld-p nil :type boolean))
+
+(defvar *bail-state* nil)
+
+(defun stopped-after ()
+  (when (and *bail-state* (bail-state-withheld-p *bail-state*))
+    (bail-state-limit *bail-state*)))
+
+(defun deftest-withheld-p ()
+  (when (and *bail-state*
+             (<= (bail-state-limit *bail-state*) (bail-state-failures *bail-state*)))
+    (setf (bail-state-withheld-p *bail-state*) t)))
+
 (defun finish-context (stats name description definition duration)
   (let* ((context (stats-context stats))
          (test (make-instance (if (passedp context) 'passed-test 'failed-test)
@@ -201,6 +221,8 @@
                               :failed (failed-tests context)
                               :pending (pending-tests context))))
     (leave-context stats)
+    (when (and definition *bail-state* (typep test 'failed-test))
+      (incf (bail-state-failures *bail-state*)))
     (when (and definition *deftest-finished-hook*)
       (funcall *deftest-finished-hook* test))
     (record stats test)))
