@@ -62,7 +62,7 @@ The target can be an ASDF system name, an `.asd` file, or a `.lisp` file.
 The default `quiet` reporter prints `ERROR` lines for failures and a `TOTAL`
 line with the log path. The log captures output from loading, compiling, and
 running the tests. Use `-r spec` or `--reporter dot` to show progress and load
-output on the terminal. Use `-r json` or `--reporter json` for JSON Lines on
+output on the terminal. Use `-r jsonl` or `--reporter jsonl` for JSON Lines on
 standard output. Use `--disable-colors` to turn off colors.
 If an error stops the invocation after Rove has reported a failure, an
 `ERROR <reason>` line follows the quiet `TOTAL` line and the exit code is `1`.
@@ -253,7 +253,7 @@ Evaluates before/after running a each test in the package.
 (run :myapp/tests :style :spec)                 ; Detailed test output.
 (run :myapp/tests :style :dot)                  ; One-dot-per-test output.
 (run :myapp/tests :style :quiet)                ; Failure lines and a final total.
-(run :myapp/tests :style :json)                 ; JSON Lines for programs.
+(run :myapp/tests :style :jsonl)                ; JSON Lines for programs.
 (run :myapp/tests :style :none)                 ; Minimal test output with filenames only.
 (run :myapp/tests :marks '(not :slow))
 (run :myapp/tests :shard 0 :shards 4)
@@ -263,7 +263,7 @@ Evaluates before/after running a each test in the package.
 `:quiet` prints one `ERROR` line per failure and ends with a `TOTAL` line.
 The `log:` path on that line contains standard output and standard error from the tests.
 
-With `:json`, each line on standard output is one JSON object. The last object
+With `:jsonl`, each line on standard output is one JSON object. The last object
 has `type` equal to `"total"`. The CLI writes one total per invocation, including
 when an error stops it before any tests run. Standard output and standard error
 from compilation, loading, and tests go to the file named by `log`.

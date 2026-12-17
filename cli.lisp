@@ -6,7 +6,7 @@
   (:import-from #:rove/core/stats)
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet)
-  (:import-from #:rove/reporter/json)
+  (:import-from #:rove/reporter/jsonl)
   (:export #:main))
 (in-package #:rove/cli)
 
@@ -21,7 +21,7 @@
                   (unless name
                     (error "Missing reporter after ~A." argument))
                   (setf rove:*default-reporter*
-                        (or (find name '(:quiet :spec :dot :json) :test #'string-equal)
+                        (or (find name '(:quiet :spec :dot :jsonl) :test #'string-equal)
                             (error "Unknown reporter ~S." name)))))
                ((string= argument "--disable-colors")
                 (setf colors nil))
@@ -108,15 +108,15 @@
              (rove/reporter::summary-results interrupted-reporter)))
          (results (append (rove/reporter::invocation-results invocation) interrupted-results))
          (failed (or (some #'failed-result-p results)
-                     (and (typep invocation 'rove/reporter/json::json-invocation)
-                          (rove/reporter/json::invocation-plan-mismatch-p invocation)))))
+                     (and (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+                          (rove/reporter/jsonl::invocation-plan-mismatch-p invocation)))))
     (cond ((and condition (not failed))
            (values 2 condition results))
           ((and (null results) (not failed))
            (values 2 (make-condition 'simple-error :format-control "No tests found for ~S."
                                                    :format-arguments (list target))))
           (t
-           (unless (typep invocation 'rove/reporter/json::json-invocation)
+           (unless (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
              (rove/reporter::finish-report-invocation invocation results))
            (values (if failed 1 0) condition results)))))
 
@@ -124,7 +124,7 @@
   (rove/reporter::call-with-report-invocation
    invocation
    (lambda ()
-     (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :json))
+     (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :jsonl))
                               *standard-output*
                               *trace-output*)))
        (multiple-value-bind (status condition results)
@@ -134,8 +134,8 @@
                             (run-target-catching-error target invocation)
                           (finish-invocation target invocation condition interrupted-reporter))
                       (error (condition) (values 2 condition)))))
-         (when (typep invocation 'rove/reporter/json::json-invocation)
-           (rove/reporter/json::finish-json-invocation invocation results (zerop status) condition))
+         (when (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+           (rove/reporter/jsonl::finish-jsonl-invocation invocation results (zerop status) condition))
          (values status condition))))))
 
 (defun report-error (condition invocation)
@@ -158,12 +158,12 @@
             (multiple-value-bind (target rove:*enable-colors* parse-error)
                 (handler-case (parse-arguments arguments)
                   (error (condition) (values nil nil condition)))
-              (when (and parse-error (not (eq rove:*default-reporter* :json)))
+              (when (and parse-error (not (eq rove:*default-reporter* :jsonl)))
                 (error parse-error))
               (setf invocation
                     (case rove:*default-reporter*
                       (:quiet (rove/reporter/quiet::make-quiet-invocation *standard-output*))
-                      (:json (rove/reporter/json::make-json-invocation *standard-output*))
+                      (:jsonl (rove/reporter/jsonl::make-jsonl-invocation *standard-output*))
                       (t (make-instance 'rove/reporter::report-invocation
                                         :run-style rove:*default-reporter*
                                         :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))

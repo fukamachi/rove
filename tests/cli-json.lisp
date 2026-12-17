@@ -97,7 +97,7 @@
 
 (defun json-run (system)
   (multiple-value-bind (result screen errors)
-      (rove/tests/quiet-reporter::capture-run (lambda () (run system :style :json)))
+      (rove/tests/quiet-reporter::capture-run (lambda () (run system :style :jsonl)))
     (multiple-value-bind (records log) (read-json-output screen)
       (values result records errors log))))
 
@@ -192,7 +192,7 @@
 
 (defun json-cli (&rest arguments)
   (multiple-value-bind (status screen errors)
-      (apply #'rove/tests/cli-entry::capture-cli "-r" "json" arguments)
+      (apply #'rove/tests/cli-entry::capture-cli "-r" "jsonl" arguments)
     (multiple-value-bind (records log) (read-json-output screen)
       (values status records errors log))))
 
@@ -249,8 +249,11 @@
       (format nil "(defvar *inside* nil)
                    (deftest nested
                      (if *inside*
-                         (progn (format t \"nested ~~A marker~~%\" *inside*) (ok nil))
-                         (dolist (style '(:json :quiet))
+                         (progn
+                           (format t \"nested ~~A marker~~%\"
+                                   (ecase *inside* (:jsonl \"JSON\") (:quiet \"QUIET\")))
+                           (ok nil))
+                         (dolist (style '(:jsonl :quiet))
                            (let ((*inside* style))
                              (ok (null (rove:run ~S :style style)))))))" name))
      (multiple-value-bind (status records errors log) (json-cli (namestring definition))
@@ -291,3 +294,29 @@
        (ok (eq :false (field (car (last records)) "ok")))
        (ok (= 0 (field (car (last records)) "failed")))))
    :preload nil))
+
+(deftest user-json-reporter
+  (let ((existing-package (find-package "ROVE/REPORTER/JSON")))
+    (ok (null existing-package))
+    (unless existing-package
+      (let* ((package (make-package "ROVE/REPORTER/JSON" :use '()))
+             (class-name (intern "JSON-REPORTER" package))
+             (summary-method nil))
+        (unwind-protect
+             (progn
+               (eval `(defclass ,class-name (rove/reporter:reporter) ()))
+               (setf summary-method
+                     (eval `(defmethod rove/core/stats:summarize ((reporter ,class-name))
+                              (write-line "User JSON summary"
+                                          (rove/reporter:reporter-stream reporter)))))
+               (rove/tests/quiet-reporter::call-with-fixture
+                "(deftest good (ok t))"
+                (lambda (system)
+                  (multiple-value-bind (result screen)
+                      (rove/tests/quiet-reporter::capture-run (lambda () (run system :style :json)))
+                    (ok (eq t result))
+                    (ok (equal screen (format nil "User JSON summary~%")))))))
+          (when summary-method
+            (remove-method #'rove/core/stats:summarize summary-method))
+          (setf (find-class class-name) nil)
+          (delete-package package))))))

@@ -30,7 +30,7 @@
                 #:spec-reporter)
   (:import-from #:rove/reporter/dot)
   (:import-from #:rove/reporter/quiet)
-  (:import-from #:rove/reporter/json)
+  (:import-from #:rove/reporter/jsonl)
   (:import-from #:uiop)
   (:import-from #:cl-ppcre)
   (:export #:run
