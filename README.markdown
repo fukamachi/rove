@@ -59,11 +59,20 @@ sbcl --noinform --non-interactive --eval '(require :asdf)' \
 ```
 
 The target can be an ASDF system name, an `.asd` file, or a `.lisp` file.
-The default `quiet` reporter prints `ERROR` lines for failures and a `TOTAL`
-line with the log path. The log captures output from loading, compiling, and
-running the tests. Use `-r spec` or `--reporter dot` to show progress and load
-output on the terminal. Use `-r jsonl` or `--reporter jsonl` for JSON Lines on
-standard output. Use `--disable-colors` to turn off colors.
+The CLI and `rove:run` default to `spec`. They default to `quiet` when
+`CLAUDECODE=1`, `CODEX_THREAD_ID` is nonempty, or `AGENT=1` at the time of the
+run. Set `ROVE_AGENT=0` to disable detection.
+
+Use `-r` or `--reporter` in the CLI or Roswell, or pass `:style` to
+`rove:run`, to choose a reporter. Lisp callers can also set or bind
+`rove:*default-reporter*`, or set `cl-user::*rove-default-reporter*` before
+loading Rove. These choices override detection.
+
+The `quiet` reporter prints `ERROR` lines for failures and a `TOTAL` line
+with the log path. The log captures output from loading, compiling, and running
+the tests. The `spec` and `dot` reporters show progress and load output on the
+terminal. Use `-r jsonl` for JSON Lines on standard output and
+`--disable-colors` to turn off colors.
 If an error stops the invocation after Rove has reported a failure, an
 `ERROR <reason>` line follows the quiet `TOTAL` line and the exit code is `1`.
 This includes failures reported during loading, in an earlier run, or in the
@@ -293,7 +302,7 @@ Evaluates before/after running a each test in the package.
 ### run (package &key style env marks shard shards)
 
 ```common-lisp
-(run :myapp/tests)                              ; Defaults to spec-style output.
+(run :myapp/tests)                              ; Uses the configured or detected reporter.
 (run :myapp/tests :style :spec)                 ; Detailed test output.
 (run :myapp/tests :style :dot)                  ; One-dot-per-test output.
 (run :myapp/tests :style :quiet)                ; Failure lines and a final total.

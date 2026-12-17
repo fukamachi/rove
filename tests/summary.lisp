@@ -8,7 +8,7 @@
 (defun run-fixture (system style)
   (let ((*enable-colors* nil)
         (passedp nil))
-    (values (with-output-to-string (*standard-output*)
+    (values (with-output-to-string (*report-stream*)
               (setf passedp (run system :style style)))
             passedp)))
 

@@ -34,6 +34,8 @@
 (defun capture-run (function &key (colors t) explicit-report)
   (let* ((*standard-output* (make-string-output-stream))
          (*error-output* (make-string-output-stream))
+         (*rove-standard-output* nil)
+         (*rove-error-output* nil)
          (*report-stream* (if explicit-report
                               (make-string-output-stream)
                               (make-synonym-stream '*standard-output*)))

@@ -4,8 +4,14 @@
 (in-package #:rove/tests/cli-entry)
 
 (defun capture-cli (&rest arguments)
+  (let ((*default-reporter* :quiet))
+    (apply #'capture-cli-output arguments)))
+
+(defun capture-cli-output (&rest arguments)
   (let ((*standard-output* (make-string-output-stream))
-        (*error-output* (make-string-output-stream)))
+        (*error-output* (make-string-output-stream))
+        (*rove-standard-output* nil)
+        (*rove-error-output* nil))
     (let ((status (rove/cli::run-cli arguments)))
       (values status
               (get-output-stream-string *standard-output*)
@@ -82,21 +88,24 @@
     (format nil "~{~A~^~%~}" (ldiff block end))))
 
 #+(and sbcl unix)
+(defun loaded-source-registry ()
+  (let ((directories
+          (remove-duplicates
+           (loop for name in (asdf:already-loaded-systems)
+                 for system = (asdf:registered-system name)
+                 for directory = (and system (asdf:system-source-directory system))
+                 when directory collect directory)
+           :test #'equal)))
+    (mapcar (lambda (directory) (list :directory directory)) directories)))
+
+#+(and sbcl unix)
 (defun capture-cold-cli (cache target &key missing-cli)
-  (let* ((directories
-           (remove-duplicates
-            (loop for name in (asdf:already-loaded-systems)
-                  for system = (asdf:registered-system name)
-                  for directory = (and system (asdf:system-source-directory system))
-                  when directory collect directory)
-            :test #'equal))
-         (registry (unless missing-cli
-                     (mapcar (lambda (directory) (list :directory directory))
-                             directories)))
+  (let* ((registry (unless missing-cli (loaded-source-registry)))
          (command (readme-cli-command))
          (target-start (1+ (position #\Space command :from-end t))))
     (uiop:run-program
-     (list "env" (format nil "XDG_CACHE_HOME=~A" (namestring cache))
+     (list "env" "CLAUDECODE=1" "ROVE_AGENT="
+           (format nil "XDG_CACHE_HOME=~A" (namestring cache))
            "ASDF_OUTPUT_TRANSLATIONS=(:output-translations :enable-user-cache :ignore-inherited-configuration)"
            (format nil "CL_SOURCE_REGISTRY=~S"
                    `(:source-registry ,@registry :ignore-inherited-configuration))
@@ -574,6 +583,8 @@
      (let* ((*standard-output* (make-string-output-stream))
             (*error-output* (make-string-output-stream))
             (*report-stream* (make-synonym-stream '*standard-output*))
+            (*rove-standard-output* nil)
+            (*rove-error-output* nil)
             (first-passed (rove:run name :style :quiet))
             (first-output (get-output-stream-string *standard-output*))
             (second-passed (rove:run name :style :quiet))

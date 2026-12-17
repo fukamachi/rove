@@ -52,7 +52,17 @@
   (or (let ((default-reporter-symbol (intern (string :*rove-default-reporter*) :cl-user)))
         (and (boundp default-reporter-symbol)
              (symbol-value default-reporter-symbol)))
-      :spec))
+      :auto)
+  "Reporter for RUN. :AUTO selects the reporter from the environment at run time.")
+
+(defun resolve-default-reporter ()
+  (cond ((not (eq *default-reporter* :auto)) *default-reporter*)
+        ((and (not (equal (uiop:getenv "ROVE_AGENT") "0"))
+              (or (equal (uiop:getenv "CLAUDECODE") "1")
+                  (uiop:getenvp "CODEX_THREAD_ID")
+                  (equal (uiop:getenv "AGENT") "1")))
+         :quiet)
+        (t :spec)))
 
 (defmacro with-local-envs (env &body body)
   (let ((before-env (gensym "BEFORE-ENV"))
@@ -108,14 +118,14 @@
       (begin-snapshot-run *stats*)
       (run-suite-tests suite))))
 
-(defmethod run (target &key (style *default-reporter*) (env *default-env*)
+(defmethod run (target &key (style nil style-supplied-p) (env *default-env*)
                             marks shard shards)
   (check-shard shard shards)
   (let ((*mark-expr* (and marks (normalize-mark-expr marks)))
         (*shard* shard)
         (*shard-count* shards))
     (with-local-envs env
-      (with-reporter style
+      (with-reporter (if style-supplied-p style (resolve-default-reporter))
         (begin-snapshot-run *stats*)
         (run-system-tests target)))))
 
@@ -151,4 +161,4 @@
         (apply #'run system-names args)))))
 
 (unless *stats*
-  (use-reporter *default-reporter*))
+  (use-reporter (if (eq *default-reporter* :auto) :spec *default-reporter*)))
