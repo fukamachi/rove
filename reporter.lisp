@@ -12,6 +12,7 @@
                 #:failed
                 #:pending
                 #:test
+                #:test-definition
                 #:test-kind
                 #:passed-tests
                 #:failed-tests
@@ -49,11 +50,10 @@
         else
           collect object))
 
-;; The results to summarize: system and package suite groups are opened,
-;; so each DEFTEST is counted once. A single top-level result is opened too.
 (defun summary-results (reporter)
   (let ((results (reverse (stats-results reporter))))
     (if (and (typep (first results) 'test)
+             (not (test-definition (first results)))
              (null (rest results)))
         (open-groups (inner-results (first results)))
         (open-groups results))))

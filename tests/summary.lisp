@@ -26,8 +26,8 @@
       (run-fixture :rove/tests/summary/fixture/fail :spec)
     (ng passedp)
     (ok (search "2 of 3 tests failed" output))
-    (ok (search "- FAILING" output))
-    (ok (search "- BAD-PLAN" output))))
+    (ok (search "- rove/core/test::failing" output))
+    (ok (search "- rove/tests/summary/fixture/fail::bad-plan" output))))
 
 (deftest count-deftests-across-packages
   (multiple-value-bind (output passedp)

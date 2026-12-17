@@ -60,6 +60,7 @@
   (assert (rove:run :rove/tests/marks))
   (assert (rove:run :rove/tests/no-suite-warning))
   (assert (rove:run :rove/tests/summary))
+  (assert (rove:run :rove/tests/summary-deftest-names))
   (assert (rove:run :rove/tests/snapshot))
   #+sbcl
   (assert (rove:run :rove/tests/update-snapshots-in-test-op)))

@@ -98,6 +98,15 @@
 (defmethod system-tests-begin ((reporter spec-reporter) system)
   (format (reporter-stream reporter) "~2&Testing System ~A~%" (asdf:component-name system)))
 
+(defun summary-name (object)
+  (if (typep object 'test)
+      (let* ((name (test-name object))
+             (package (and (test-definition object) (symbol-package name))))
+        (if package
+            (format nil "~(~A::~A~)" (package-name package) (symbol-name name))
+            name))
+      (assertion-description object)))
+
 (defmethod summarize ((reporter spec-reporter))
   (let ((stream (reporter-stream reporter))
         (passed (passed-tests reporter))
@@ -111,9 +120,4 @@
               (length passed))
       (format stream "  ~D test~:*~P failed.~{~%    - ~A~}~%"
               (length failed)
-              (map 'list (lambda (object)
-                           ;; an assertion outside any test has no name
-                           (if (typep object 'test)
-                               (test-name object)
-                               (assertion-description object)))
-                   failed)))))
+              (mapcar #'summary-name failed)))))
