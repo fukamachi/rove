@@ -7,8 +7,6 @@
         #:rove/misc/stream
         #:rove/misc/color
         #:rove/utils/reporter)
-  (:import-from #:dissect
-                #:present-object)
   (:export #:spec-reporter))
 (in-package #:rove/reporter/spec)
 
