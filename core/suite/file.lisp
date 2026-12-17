@@ -6,7 +6,9 @@
            #:*snapshot-compile-outputs*
            #:load-system-for-snapshot-update
            #:invalidate-snapshot-compile-outputs
-           #:file-package))
+           #:file-package
+           #:record-file-test-package
+           #:inferred-system-packages))
 (in-package #:rove/core/suite/file)
 
 (defun compile-file-p (pathname)
@@ -200,30 +202,77 @@ package-inferred system."
 (defvar *file-package*
   (make-hash-table :test 'equal))
 
+(defstruct file-registration
+  first-suite-package
+  test-packages)
+
+(defun file-registration (file)
+  (let* ((key (uiop:native-namestring file))
+         (entry (gethash key *file-package*)))
+    (etypecase entry
+      ((or null file-registration) entry)
+      (package
+       (setf (gethash key *file-package*)
+             (make-file-registration :first-suite-package entry))))))
+
+(defun ensure-file-registration (file)
+  (or (file-registration file)
+      (setf (gethash (uiop:native-namestring file) *file-package*)
+            (make-file-registration))))
+
 (defun file-package (file &optional (warn t))
-  (let ((package (gethash (uiop:native-namestring file) *file-package*)))
-    (when (and (null package)
-               warn)
+  (let* ((registration (file-registration file))
+         (package (and registration (file-registration-first-suite-package registration))))
+    (when (and (null package) warn)
       (warn "No package found for file '~A'." file))
     package))
 
 (defun (setf file-package) (package file)
-  (setf (gethash (uiop:native-namestring file) *file-package*) package))
+  (setf (file-registration-first-suite-package (ensure-file-registration file)) package))
 
-(defun source-file-package (component)
-  "The package MAKE-NEW-SUITE recorded for the source file COMPONENT.
-That is under the file's own pathname, or, when RESOLVE-FILE could not map
-the fasl it loaded back to the file, under the fasl's pathname with the
-source type, as RESOLVE-FILE leaves it.  ASDF names that fasl whatever the
-output translations, including ones that map each system to a directory of
-its own (as GNU Guix's do), which RESOLVE-FILE's single cache root cannot."
-  (or (file-package (asdf:component-pathname component) nil)
-      (some (lambda (output)
-              (file-package (uiop:lispize-pathname output) nil))
-            (asdf:output-files (asdf:make-operation 'asdf:compile-op)
-                               component))))
+(defun record-file-test-package (file package)
+  (let* ((registration (ensure-file-registration file))
+         (packages (file-registration-test-packages registration)))
+    (unless (member package packages)
+      (setf (file-registration-test-packages registration)
+            (append packages (list package))))))
+
+(defun source-file-packages (component)
+  (let* ((source (asdf:component-pathname component))
+         (outputs (asdf:output-files (asdf:make-operation 'asdf:compile-op) component))
+         (test-packages
+           (remove-duplicates
+            (loop for file in (cons source outputs)
+                  for registration = (file-registration file)
+                  when registration
+                    append (file-registration-test-packages registration))
+            :from-end t)))
+    (if (cdr test-packages)
+        test-packages
+        (let ((package (or (file-package source nil)
+                           (some (lambda (output)
+                                   (file-package (uiop:lispize-pathname output) nil))
+                                 outputs))))
+          (when package
+            (list package))))))
+
+(defun ordered-packages (package-groups)
+  (remove-duplicates (loop for group in package-groups append group) :from-end t))
 
 (defun system-packages (system)
-  (remove-duplicates
-   (remove nil (mapcar #'source-file-package (system-source-files system)))
-   :from-end t))
+  (ordered-packages (mapcar #'source-file-packages (system-source-files system))))
+
+(defun inferred-system-packages (system)
+  (let* ((dependencies (mapcar #'source-file-packages (system-source-files system)))
+         (own-groups (remove-if-not #'cdr
+                                    (mapcar #'source-file-packages
+                                            (component-source-files system))))
+         (groups (append dependencies own-groups))
+         (packages (ordered-packages groups))
+         (named-package (find-package (string-upcase (asdf:component-name system)))))
+    (cond ((and named-package
+                (notany (lambda (group)
+                          (and (cdr group) (member named-package group)))
+                        groups))
+           (append packages (list named-package)))
+          (t packages))))
