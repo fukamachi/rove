@@ -156,6 +156,31 @@
            (ok (= 1 (length lines)))
            (ok (and total (eql 0 (search "TOTAL 2 tests: 2 passed, 0 failed, 1 skipped (" total))))))))))
 
+(deftest quiet-total-with-failure-and-skip
+  (call-with-fixture
+   "(setup (ok nil) (skip \"later\"))
+    (deftest expected (failing \"expected failure\" (ok nil)))
+    (deftest good-1 (ok t))
+    (deftest good-2 (ok t))
+    (deftest good-3 (ok t))
+    (deftest good-4 (ok t))"
+   (lambda (system)
+     (multiple-value-bind (spec-result spec)
+         (capture-run (lambda () (run system :style :spec)) :colors nil)
+       (multiple-value-bind (quiet-result quiet)
+           (capture-run (lambda () (run system :style :quiet)))
+         (let* ((lines (output-lines quiet))
+                (total (car (last lines))))
+           (when total (read-run-log total))
+           (ok (null spec-result))
+           (ok (null quiet-result))
+           (ok (search "1 of 7 tests failed" spec))
+           (ok (search "1 test skipped" spec))
+           (ok (= 2 (length lines)))
+           (ok (eql 0 (search "ERROR setup " (first lines))))
+           (ok (and total (eql 0 (search "TOTAL 7 tests: 5 passed, 1 failed, 1 skipped (" total)))
+               total)))))))
+
 (deftest quiet-snapshot-failure
   (call-with-fixture
    "(deftest snapshot-check (ok (matches \"actual\" \"old\")))"

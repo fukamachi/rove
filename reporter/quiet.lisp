@@ -194,11 +194,12 @@
 (defun print-total (reporter passed failed skipped)
   (let* ((output (reporter-output reporter))
          (stream (reporter-stream reporter))
+         (total (if (zerop failed) passed (+ passed failed skipped)))
          (seconds (/ (- (get-internal-real-time) (quiet-output-start-time output))
                      internal-time-units-per-second)))
     (finish-output *standard-output*)
     (format stream "TOTAL ~D tests: ~D passed, ~D failed, ~D skipped (~,2Fs)  log: ~A~%"
-            (+ passed failed) passed failed skipped seconds
+            total passed failed skipped seconds
             (namestring (quiet-output-log-path output)))
     (finish-output stream)))
 
