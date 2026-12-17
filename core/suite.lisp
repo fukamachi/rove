@@ -46,6 +46,10 @@
 
 (defvar *warn-on-empty-system* nil)
 
+(defvar *verbose-system-load* nil)
+
+(defvar *started-systems* nil)
+
 (define-condition no-tests-found (warning)
   ((system-name :initarg :system-name :reader no-tests-found-system-name))
   (:report (lambda (condition stream)
@@ -63,6 +67,8 @@
   (:method ((system string))
     (run-system (asdf:find-system system)))
   (:method ((system asdf:system))
+    (when *started-systems*
+      (setf (gethash (asdf:component-name system) *started-systems*) t))
     (let ((warn-on-empty *warn-on-empty-system*)
           (*warn-on-empty-system* nil)
           (system-name (asdf:component-name system))
@@ -70,7 +76,10 @@
       (call-with-system-load-output
        *stats*
        (lambda ()
-         #+quicklisp (ql:quickload system-name :silent t)
+         #+quicklisp
+         (if *verbose-system-load*
+             (ql:quickload system-name :verbose t :prompt nil)
+             (ql:quickload system-name :silent t))
          (cond (*update-snapshots*
                 (asdf:load-system system-name :force (system-load-force system)))
                #-quicklisp

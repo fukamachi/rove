@@ -7,6 +7,11 @@
   :description "Yet another testing framework intended to be a successor of Prove"
   :in-order-to ((test-op (test-op "rove/tests"))))
 
+(defsystem "rove/cli"
+  :depends-on ("rove")
+  :components
+  ((:file "cli")))
+
 (defsystem "rove/tests"
   :class :package-inferred-system
   :depends-on ("rove"
@@ -16,6 +21,7 @@
                "rove/tests/summary"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
+               "rove/tests/cli-entry"
                "rove/tests/current-behavior"
                "rove/tests/model"
                "rove/tests/snapshot"

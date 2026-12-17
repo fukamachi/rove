@@ -69,7 +69,7 @@
   (test-begin *stats* desc)
   (unwind-protect
        (with-context (context :name (or name desc) :description desc
-                              :definition definition)
+                              :definition definition :kind (when definition :deftest))
          (if *debug-on-error*
              (call-with-test-timeout timeout function)
              (block nil
