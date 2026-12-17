@@ -7,6 +7,7 @@
   (:use-reexport #:rove/core/result)
   (:use-reexport #:rove/reporter)
   (:import-from #:rove/core/suite
+                #:call-with-run-bail
                 #:run-system-tests)
   (:import-from #:rove/core/suite/package
                 #:*test-filter*
@@ -79,8 +80,10 @@
 (defgeneric run-test (test-name &key style)
   (:documentation "Run a single test function."))
 
-(defgeneric run (target &key style env marks shard shards)
-  (:documentation "Run a test package."))
+(defgeneric run (target &key style env marks shard shards bail)
+  (:documentation "Run a test system. BAIL is a positive failed-deftest limit or NIL.
+When the limit prevents another deftest from running, the third value
+is a plist with :STOPPED-AFTER set to the limit."))
 
 (defun ensure-test (test-name)
   (let ((test (get-test test-name)))
@@ -119,15 +122,19 @@
       (run-suite-tests suite))))
 
 (defmethod run (target &key (style nil style-supplied-p) (env *default-env*)
-                            marks shard shards)
+                            marks shard shards bail)
+  (check-type bail (or null (integer 1)))
   (check-shard shard shards)
   (let ((*mark-expr* (and marks (normalize-mark-expr marks)))
         (*shard* shard)
         (*shard-count* shards))
-    (with-local-envs env
-      (with-reporter (if style-supplied-p style (resolve-default-reporter))
-        (begin-snapshot-run *stats*)
-        (run-system-tests target)))))
+    (call-with-run-bail
+     bail
+     (lambda ()
+       (with-local-envs env
+         (with-reporter (if style-supplied-p style (resolve-default-reporter))
+           (begin-snapshot-run *stats*)
+           (run-system-tests target)))))))
 
 (defun compile-wild-card (pattern)
   (check-type pattern string)
@@ -144,8 +151,8 @@
       (and (ppcre:scan re value)
            t))))
 
-(defun run* (target-pattern &rest args &key style env marks shard shards)
-  (declare (ignore style env marks shard shards))
+(defun run* (target-pattern &rest args &key style env marks shard shards bail)
+  (declare (ignore style env marks shard shards bail))
   (let ((target-pattern (etypecase target-pattern
                           (string target-pattern)
                           (symbol (let ((*print-case* :downcase))

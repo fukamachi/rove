@@ -12,7 +12,7 @@
 (in-package #:rove/cli)
 
 (defstruct cli-options
-  list-tests marks shard shards timeout durations failed-file rerun)
+  list-tests marks shard shards timeout durations failed-file rerun bail)
 
 (defun reject-reader-label (stream subchar argument)
   (declare (ignore stream subchar argument))
@@ -61,6 +61,10 @@
          (let ((seconds (read-option-value text)))
            (check-type seconds (real (0)))
            (setf (cli-options-timeout options) seconds)))
+        ((string= option "--bail")
+         (let ((count (parse-integer text)))
+           (check-type count (integer 1))
+           (setf (cli-options-bail options) count)))
         (t
          (let ((count (parse-integer text)))
            (check-type count (integer 0))
@@ -78,7 +82,7 @@
           while argument
           for reporter-p = (member argument '("-r" "--reporter") :test #'string=)
           for value-option-p = (member argument '("--marks" "--shard" "--timeout" "--durations"
-                                                "--failed-file" "--rerun")
+                                                "--failed-file" "--rerun" "--bail")
                                        :test #'string=)
           for value = (when (or reporter-p value-option-p) (pop arguments))
           when (or (null parse-error) (string= argument "--failed-file"))
@@ -175,7 +179,7 @@
   (values nil nil))
 
 (defun finish-invocation (target invocation condition interrupted-reporter
-                          options allow-empty-p filtered-p unknown-name)
+                          options allow-empty-p filtered-p unknown-name bailed-p)
   (let* ((interrupted-run-p
            (and condition
                 (not (eq interrupted-reporter (rove/reporter::invocation-load-stats invocation)))))
@@ -183,7 +187,8 @@
            (when (and interrupted-run-p (typep interrupted-reporter 'rove/reporter:reporter))
              (rove/reporter::summary-results interrupted-reporter)))
          (results (append (rove/reporter::invocation-results invocation) interrupted-results))
-         (failed (or (some #'failed-result-p results)
+         (failed (or bailed-p
+                     (some #'failed-result-p results)
                      (and (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
                           (rove/reporter/jsonl::invocation-plan-mismatch-p invocation)))))
     (cond ((and unknown-name (or (null condition) failed))
@@ -264,10 +269,10 @@
         (when (nth-value 1 (gethash label names))
           (setf (gethash label names) t)))))
 
-(defun write-failed-file (path status condition results list-tests)
+(defun write-failed-file (path status condition results incomplete-p)
   (when path
     (let ((names (make-hash-table :test 'equal))
-          (rerun-all-p (or condition (= status 2) list-tests)))
+          (rerun-all-p (or condition (= status 2) incomplete-p)))
       (labels ((collect-failure (result)
                  (when (failed-result-p result)
                    (let ((definition (and (typep result 'rove/core/result:test)
@@ -314,18 +319,27 @@
                       (previous (gethash name durations)))
                  (when (or (null previous) (< (car previous) duration))
                    (setf (gethash name durations) (cons duration (test-label name)))))))))
-    (multiple-value-bind (condition interrupted-reporter)
-        (run-target-catching-error target invocation)
-      (when listed
-        (let ((labels (loop for label being the hash-value of listed collect label)))
-          (dolist (label (sort labels #'string< :key #'qualified-label))
-            (emit-test-record invocation stream label "test"))))
-      (emit-durations invocation stream durations limit)
-      (finish-invocation target invocation condition interrupted-reporter
-                         options
-                         (or list-tests (and rerun-names (zerop (hash-table-count rerun-names))))
-                         filtered-p
-                         (unknown-rerun-name rerun-names)))))
+    (multiple-value-bind (condition interrupted-reporter run-info)
+        (rove/core/suite:call-with-run-bail
+         (cli-options-bail options)
+         (lambda () (run-target-catching-error target invocation)))
+      (let ((stop-count (getf run-info :stopped-after)))
+        (handler-case
+            (multiple-value-bind (status condition results)
+                (progn
+                  (when listed
+                    (let ((labels (loop for label being the hash-value of listed collect label)))
+                      (dolist (label (sort labels #'string< :key #'qualified-label))
+                        (emit-test-record invocation stream label "test"))))
+                  (emit-durations invocation stream durations limit)
+                  (finish-invocation target invocation condition interrupted-reporter
+                                     options
+                                     (or list-tests (and rerun-names (zerop (hash-table-count rerun-names))))
+                                     filtered-p
+                                     (unknown-rerun-name rerun-names)
+                                     stop-count))
+              (values status condition results stop-count))
+          (error (condition) (values 2 condition nil stop-count)))))))
 
 (defun run-invocation (target invocation parse-error options stream)
   (rove/reporter::call-with-report-invocation
@@ -334,22 +348,25 @@
      (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :jsonl))
                               *standard-output*
                               *trace-output*)))
-       (multiple-value-bind (status condition results)
+       (multiple-value-bind (status condition results stop-count)
            (cond (parse-error (values 2 parse-error))
                  (t (handler-case
                         (run-selected-target target invocation options stream)
                       (error (condition) (values 2 condition)))))
          (handler-case
              (write-failed-file (cli-options-failed-file options) status condition results
-                                (cli-options-list-tests options))
+                                (or stop-count (cli-options-list-tests options)))
            (error (write-error)
              (setf status 2 condition write-error)))
-         (cond ((typep invocation 'rove/reporter/jsonl::jsonl-invocation)
-                (rove/reporter/jsonl::finish-jsonl-invocation invocation results (zerop status) condition))
-               ((and (cli-options-failed-file options) (/= status 2)
-                     (not (cli-options-list-tests options)))
-                (rove/reporter::finish-report-invocation invocation results)))
-         (values status condition))))))
+         (handler-case
+             (cond ((typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+                    (rove/reporter/jsonl::finish-jsonl-invocation invocation results (zerop status) condition))
+                   ((and (cli-options-failed-file options) (/= status 2)
+                         (not (cli-options-list-tests options)))
+                    (rove/reporter::finish-report-invocation invocation results)))
+           (error (report-error)
+             (setf status 2 condition report-error)))
+         (values status condition stop-count))))))
 
 (defun report-error (condition invocation)
   (format *error-output* "ERROR ~A~@[  log: ~A~]~%"
@@ -367,7 +384,7 @@
         (rove:*report-stream* (make-synonym-stream '*standard-output*))
         (rove/core/suite::*started-systems* (make-hash-table :test 'equal))
         (rove/core/suite::*verbose-system-load* t))
-    (multiple-value-bind (status condition)
+    (multiple-value-bind (status condition stopped-after)
         (handler-case
             (multiple-value-bind (target rove:*enable-colors* options parse-error)
                 (parse-arguments arguments)
@@ -390,6 +407,9 @@
               (run-invocation target invocation parse-error options *standard-output*))
           (error (condition)
             (values 2 condition)))
+      (when stopped-after
+        (format *error-output* "Bail after ~D failed deftest~:P. Remaining tests were not run.~%"
+                stopped-after))
       (cond (condition (report-error condition invocation))
             (plain-list-p (delete-file (rove/reporter/quiet::invocation-log-path invocation))))
       status)))

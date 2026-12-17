@@ -12,6 +12,7 @@
                 #:call-with-report-phase
                 #:stats-results
                 #:with-context
+                #:deftest-withheld-p
                 #:suite-begin
                 #:suite-finish
                 #:passedp
@@ -219,7 +220,8 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
          (tests (selected-suite-tests suite)))
     (when (toplevel-stats-p *stats*)
       (initialize *stats*))
-    (unless (and (null tests) (or *mark-expr* *shard-count* *test-filter*))
+    (unless (or (and tests (deftest-withheld-p))
+                (and (null tests) (or *mark-expr* *shard-count* *test-filter*)))
       (suite-begin *stats* suite-name)
       (handler-case
           (with-context (context :name suite-name :kind :suite)
@@ -228,6 +230,8 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
                    (when (suite-setup suite)
                      (call-with-report-phase *stats* :setup suite-name nil (suite-setup suite)))
                    (dolist (test tests)
+                     (when (deftest-withheld-p)
+                       (return))
                      (let ((*test-filter* nil))
                        (unwind-protect
                            (progn
