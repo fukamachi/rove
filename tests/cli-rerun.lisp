@@ -77,7 +77,7 @@
          (with-open-file (stream path :direction :output :if-exists :supersede)
            (format stream "~A::fails~%" name))
          (multiple-value-bind (status output errors)
-             (rerun-cli target "--rerun" file "--match" "excluded")
+             (rerun-cli target "--rerun" file "--marks" ":excluded")
            (declare (ignore output))
            (ok (= 2 status))
            (ok (search "No tests match" errors)))

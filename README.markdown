@@ -62,7 +62,7 @@ The target can be an ASDF system name, an `.asd` file, or a `.lisp` file.
 The default `quiet` reporter prints `ERROR` lines for failures and a `TOTAL`
 line with the log path. The log captures output from loading, compiling, and
 running the tests. Use `-r spec` or `--reporter dot` to show progress and load
-output on the terminal. Use `-r json` or `--reporter json` for JSON Lines on
+output on the terminal. Use `-r jsonl` or `--reporter jsonl` for JSON Lines on
 standard output. Use `--disable-colors` to turn off colors.
 If an error stops the invocation after Rove has reported a failure, an
 `ERROR <reason>` line follows the quiet `TOTAL` line and the exit code is `1`.
@@ -78,7 +78,6 @@ interrupted run.
 | Option | Behavior |
 | --- | --- |
 | `--list` | List the selected deftests as lowercase `package::name` lines. Rove loads the target to discover tests and skips suite hooks and test bodies. An empty list succeeds. |
-| `--match PATTERN` | Match the entire unqualified deftest name, ignoring case. `*` matches any string. Quote the pattern to keep the shell from expanding it. |
 | `--marks EXPR` | Filter with the same mark expression as `rove:run :marks`, for example `--marks '(and :db (not :slow))'`. |
 | `--shard I/N` | Run shard `I` of `N` with the same assignment as `rove:run :shard I :shards N`. The index is zero-based and must satisfy `0 <= I < N`. |
 | `--timeout SECONDS` | Set a positive default timeout per deftest, for example `--timeout 0.5`. A deftest's own `:timeout` takes precedence. Quiet timeout failures show the limit in the `ERROR` line. |
@@ -110,18 +109,14 @@ code `2`.
 or a system name whose system has no deftests of its own), code in the test-op
 outside a deftest still runs. A passing `(ok ...)` there adds no output and
 the exit code is `0`. A failing one makes the exit code `1`; the default
-output is the same names with no failure line, and `-r json` adds a
+output is the same names with no failure line, and `-r jsonl` adds a
 `"type":"fail"` record.
 
-`--match` selects deftests only. When no deftest matches and Rove has reported
-no failure, the exit code is `2`. A failure from an assertion outside a
-deftest gives `1`.
-
-With `-r json`, `--list` emits one `"type":"test"` record per selected deftest
+With `-r jsonl`, `--list` emits one `"type":"test"` record per selected deftest
 with `package` and `test` fields, then the usual `total` with zero tests run.
 `--durations` emits `"type":"duration"` records with `package`, `test`, and
 numeric `seconds` before the `total`. A timeout uses the usual `timeout`
-record with the limit in `form`. Match, marks, and shard add no record types
+record with the limit in `form`. Marks and shard add no record types
 of their own.
 
 ## Installation
@@ -302,7 +297,7 @@ Evaluates before/after running a each test in the package.
 (run :myapp/tests :style :spec)                 ; Detailed test output.
 (run :myapp/tests :style :dot)                  ; One-dot-per-test output.
 (run :myapp/tests :style :quiet)                ; Failure lines and a final total.
-(run :myapp/tests :style :json)                 ; JSON Lines for programs.
+(run :myapp/tests :style :jsonl)                ; JSON Lines for programs.
 (run :myapp/tests :style :none)                 ; Minimal test output with filenames only.
 (run :myapp/tests :marks '(not :slow))
 (run :myapp/tests :shard 0 :shards 4)
@@ -312,7 +307,7 @@ Evaluates before/after running a each test in the package.
 `:quiet` prints one `ERROR` line per failure and ends with a `TOTAL` line.
 The `log:` path on that line contains standard output and standard error from the tests.
 
-With `:json`, each line on standard output is one JSON object. The last object
+With `:jsonl`, each line on standard output is one JSON object. The last object
 has `type` equal to `"total"`. The CLI writes one total per invocation, including
 when an error stops it before any tests run. Standard output and standard error
 from compilation, loading, and tests go to the file named by `log`.

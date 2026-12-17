@@ -18,6 +18,7 @@
                "rove/tests/main"
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
+               "rove/tests/two-packages-in-file"
                "rove/tests/summary"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
@@ -26,7 +27,9 @@
                "rove/tests/cli-select"
                "rove/tests/cli-rerun"
                "rove/tests/current-behavior"
+               "rove/tests/stream-write-string"
                "rove/tests/model"
                "rove/tests/snapshot"
+               "rove/tests/update-snapshots-in-test-op"
                "rove/tests/literal-expectations")
   :perform (test-op (o c) (symbol-call :rove/tests/main :run-all-tests)))

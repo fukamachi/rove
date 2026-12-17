@@ -22,8 +22,9 @@
                 #:require-snapshot-update-support
                 #:finish-snapshots)
   (:import-from #:rove/core/suite/file
-                #:system-load-force
-                #:system-packages)
+                #:*snapshot-compile-outputs*
+                #:load-system-for-snapshot-update
+                #:inferred-system-packages)
   (:export #:run-suite-tests
            #:run-system
            #:run-test-functions
@@ -75,7 +76,7 @@
         (ql:quickload system-name :verbose t :prompt nil)
         (ql:quickload system-name :silent (not *capture-system-load-output*)))
     (cond (*update-snapshots*
-           (asdf:load-system system-name :force (system-load-force system)))
+           (load-system-for-snapshot-update system))
           #-quicklisp
           (t (asdf:load-system system-name)))))
 
@@ -105,16 +106,8 @@
         (with-context (context :name system-name :kind :system)
           (typecase system
             (asdf:package-inferred-system
-             (let ((package (find-package (string-upcase system-name))))
-               (dolist (dependency-package (system-packages system))
-                 (let ((suite (package-suite dependency-package)))
-                   (when suite
-                     (run-and-count-suite suite))))
-
-               (when package
-                 (let ((suite (package-suite package)))
-                   (when suite
-                     (run-and-count-suite suite))))))
+             (dolist (package (inferred-system-packages system))
+               (run-and-count-suite (package-suite package))))
             (otherwise
              (dolist (suite (system-suites system))
                (run-and-count-suite suite))))))
@@ -145,9 +138,11 @@
             (stats-results *stats*))))
 
 (defun run-system-tests (system-designators)
-  (let ((system-designators (if (listp system-designators)
-                                system-designators
-                                (list system-designators))))
+  (let ((*snapshot-compile-outputs* (when *update-snapshots*
+                                      (make-hash-table :test 'equal)))
+        (system-designators (if (listp system-designators)
+                               system-designators
+                               (list system-designators))))
     (call-with-suite
      (lambda ()
        (dolist (system system-designators)

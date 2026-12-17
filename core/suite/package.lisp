@@ -4,6 +4,7 @@
   (:import-from #:rove/core/suite/file
                 #:resolve-file
                 #:file-package
+                #:record-file-test-package
                 #:system-packages)
   (:import-from #:rove/core/stats
                 #:*stats*
@@ -155,6 +156,8 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
            :test 'eq)
   (setf (get name 'test) test-fn)
   (set-test-definition definition name)
+  (when *load-pathname*
+    (record-file-test-package *load-pathname* *package*))
   (when (and *loaded-test-packages* *load-truename*)
     (pushnew *package* (gethash *load-truename* *loaded-test-packages*)))
   name)

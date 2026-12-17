@@ -1,4 +1,4 @@
-(defpackage #:rove/reporter/json
+(defpackage #:rove/reporter/jsonl
   (:use #:cl)
   (:import-from #:rove/core/result)
   (:import-from #:rove/core/stats)
@@ -7,26 +7,26 @@
   (:import-from #:rove/core/test)
   (:import-from #:rove/reporter #:invoke-reporter #:reporter-stream #:*report-stream*)
   (:import-from #:rove/reporter/quiet #:quiet-reporter)
-  (:export #:json-reporter))
-(in-package #:rove/reporter/json)
+  (:export #:jsonl-reporter))
+(in-package #:rove/reporter/jsonl)
 
-(defclass json-reporter (quiet-reporter)
+(defclass jsonl-reporter (quiet-reporter)
   ((cli-owner :initarg :cli-owner :initform nil :reader cli-owner-p)
    (recorded :initform (make-hash-table :test 'eq) :reader recorded)))
 
-(defclass json-invocation (rove/reporter/quiet::quiet-invocation)
+(defclass jsonl-invocation (rove/reporter/quiet::quiet-invocation)
   ((plan-mismatch :initform nil :accessor invocation-plan-mismatch-p))
-  (:default-initargs :run-style :json))
+  (:default-initargs :run-style :jsonl))
 
-(defun make-json-invocation (stream)
-  (make-instance 'json-invocation :load-stats (make-instance 'json-reporter :stream stream :cli-owner t)))
+(defun make-jsonl-invocation (stream)
+  (make-instance 'jsonl-invocation :load-stats (make-instance 'jsonl-reporter :stream stream :cli-owner t)))
 
-(defmethod rove/reporter/quiet::call-with-quiet-log ((reporter json-reporter) function)
+(defmethod rove/reporter/quiet::call-with-quiet-log ((reporter jsonl-reporter) function)
   (if rove/reporter/quiet::*log-copy-stream*
       (funcall function)
       (call-next-method)))
 
-(defmethod rove/core/suite::call-with-system-load-output ((reporter json-reporter) function)
+(defmethod rove/core/suite::call-with-system-load-output ((reporter jsonl-reporter) function)
   (declare (ignore reporter))
   (let ((rove/core/suite::*capture-system-load-output* t))
     (funcall function)))
@@ -90,7 +90,7 @@
                          (cons "value" (value-field value))))
    'vector))
 
-(defmethod rove/core/stats:record :before ((reporter json-reporter) (assertion rove/core/result:assertion))
+(defmethod rove/core/stats:record :before ((reporter jsonl-reporter) (assertion rove/core/result:assertion))
   (when (and (rove/reporter/quiet::reporter-output reporter)
              (or (typep assertion 'rove/core/result::provisional-assertion)
                  (rove/core/stats::capture-assertion-p
@@ -100,7 +100,7 @@
         (setf (gethash assertion entries)
               (cons (string-downcase (package-name *package*)) (capture-values assertion)))))))
 
-(defmethod rove/core/stats:record :before ((reporter json-reporter) (test rove/core/result:failed-test))
+(defmethod rove/core/stats:record :before ((reporter jsonl-reporter) (test rove/core/result:failed-test))
   (when (and (rove/reporter/quiet::reporter-output reporter)
              (null (rove/core/result:test-definition test)))
     (setf (gethash test (recorded reporter))
@@ -134,7 +134,7 @@
 (defun emit-plan-mismatch (reporter package test descriptions plan actual)
   (when (and plan (/= plan actual))
     (let ((invocation rove/reporter::*report-invocation*))
-      (when (typep invocation 'json-invocation)
+      (when (typep invocation 'jsonl-invocation)
         (setf (invocation-plan-mismatch-p invocation) t)))
     (emit reporter
           (append (failure-fields "plan-mismatch" package test descriptions nil nil nil)
@@ -165,7 +165,7 @@
              (emit-failure reporter child package test descriptions))
            (emit-plan-mismatch reporter package test descriptions plan actual)))))))
 
-(defmethod rove/reporter/quiet::report-failure ((reporter json-reporter) failure)
+(defmethod rove/reporter/quiet::report-failure ((reporter jsonl-reporter) failure)
   (emit-failure reporter failure nil nil nil))
 
 (defun emit-failures (reporter)
@@ -173,7 +173,7 @@
     (when (typep failure 'rove/core/result:failed)
       (rove/reporter/quiet::report-failure reporter failure))))
 
-(defmethod rove/core/stats:summarize ((reporter json-reporter))
+(defmethod rove/core/stats:summarize ((reporter jsonl-reporter))
   (when (rove/reporter/quiet::reporter-output reporter)
     (emit-failures reporter)
     (emit-plan-mismatch reporter nil nil nil (rove/core/stats:stats-plan reporter)
@@ -234,7 +234,7 @@
                                 (when phase (list (cons "phase" (string-downcase phase))))))
                     (list (cons "condition" (condition-fields condition))))))))
 
-(defmethod rove/core/stats:call-with-report-phase ((reporter json-reporter) phase target file function)
+(defmethod rove/core/stats:call-with-report-phase ((reporter jsonl-reporter) phase target file function)
   (cond ((rove/reporter/quiet::reporter-output reporter)
          (let ((condition nil)
                (condition-path nil)
@@ -264,7 +264,7 @@
                                      (file-error-pathname condition))))))))
         (t (funcall function))))
 
-(defmethod invoke-reporter :around ((reporter json-reporter) function)
+(defmethod invoke-reporter :around ((reporter jsonl-reporter) function)
   (let ((invocation (rove/reporter::enclosing-run-invocation)))
     (call-next-method
      reporter
@@ -300,7 +300,7 @@
                       (emit-total reporter (rove/reporter::summary-results reporter) ok)))))
                (t (funcall function))))))))
 
-(defun finish-json-invocation (invocation results ok condition)
+(defun finish-jsonl-invocation (invocation results ok condition)
   (let ((reporter (rove/reporter::invocation-load-stats invocation)))
     (when condition
       (emit-condition reporter condition nil nil nil))
