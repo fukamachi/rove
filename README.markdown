@@ -82,6 +82,23 @@ interrupted run.
 | `--shard I/N` | Run shard `I` of `N` with the same assignment as `rove:run :shard I :shards N`. The index is zero-based and must satisfy `0 <= I < N`. |
 | `--timeout SECONDS` | Set a positive default timeout per deftest, for example `--timeout 0.5`. A deftest's own `:timeout` takes precedence. Quiet timeout failures show the limit in the `ERROR` line. |
 | `--durations N` | Show up to `N` deftests with their elapsed seconds, slowest first. Each deftest appears once per CLI invocation, using its longest elapsed time if it ran more than once. Use `0` for no duration lines. Quiet output uses `DURATION package::name SECONDSs` lines before `TOTAL`. Spec and dot append those lines after their normal output. |
+| `--failed-file PATH` | Write each failed deftest's name once, one per line. A passing run leaves an empty file. |
+| `--rerun PATH` | Run the deftests named in the file with their usual suite setup, teardown and hooks. An empty file selects no deftests. A missing file or unknown name exits with code `2`. |
+
+Save the failures from one run, then rerun them in a new process:
+
+```sh
+sbcl --noinform --non-interactive --eval '(require :asdf)' --eval '(asdf:load-system :rove/cli)' \
+  --eval '(rove/cli:main)' --end-toplevel-options my-app/tests --failed-file failed-tests.txt
+sbcl --noinform --non-interactive --eval '(require :asdf)' --eval '(asdf:load-system :rove/cli)' \
+  --eval '(rove/cli:main)' --end-toplevel-options my-app/tests --rerun failed-tests.txt
+```
+
+Use both options with the same file to replace the previous list with the
+failures from the rerun. If the run is incomplete, runs in `--list` mode, or
+reports a failure outside a deftest, the file includes a marker that makes
+`--rerun` use the full target. A `testing` block inside a deftest is rerun as
+part of its enclosing deftest.
 
 Selection options combine. When running tests, a selection that leaves no
 deftests exits with code `2` if Rove has reported no failure. Use `--list`

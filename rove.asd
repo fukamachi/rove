@@ -25,6 +25,7 @@
                "rove/tests/cli-entry"
                "rove/tests/cli-json"
                "rove/tests/cli-select"
+               "rove/tests/cli-rerun"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
                "rove/tests/stream-write-string"
