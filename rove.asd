@@ -23,6 +23,7 @@
                "rove/tests/quiet-reporter"
                "rove/tests/cli-entry"
                "rove/tests/cli-json"
+               "rove/tests/cli-select"
                "rove/tests/current-behavior"
                "rove/tests/model"
                "rove/tests/snapshot"
