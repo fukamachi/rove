@@ -60,22 +60,32 @@
       (list form)))
 
 (defparameter *fail* '#:interrupt-with-error)
-(defmacro form-inspect (form arguments &optional inspected-arguments &environment env)
+(defstruct inspection
+  arguments
+  operands)
+
+(defun capture-argument (inspection form value)
+  (push (cons form value) (inspection-arguments inspection))
+  value)
+
+(defun failed-operand-p (operands)
+  (find *fail* operands :test #'eq))
+
+(defmacro form-inspect (form inspection &optional save-operands &environment env)
   (if (and (consp form)
            (symbolp (first form))
            (not (special-operator-p (first form)))
            (not (macro-function (first form) env)))
-      (let ((result (gensym "RESULT")))
-        `(let ((,result
+      (let ((operands (gensym "OPERANDS")))
+        `(let ((,operands
                  (list ,@(loop for arg in (rest form)
-                               collect `(let ((value (form-inspect ,arg ,arguments)))
-                                          (push (cons ',arg value) ,arguments)
-                                          value)))))
-           ,@(when inspected-arguments
-               `((setf ,inspected-arguments ,result)))
-           (if (find *fail* ,result :test 'eq)
+                               collect `(capture-argument ,inspection ',arg
+                                                           (form-inspect ,arg ,inspection))))))
+           ,@(when save-operands
+               `((setf (inspection-operands ,inspection) ,operands)))
+           (if (failed-operand-p ,operands)
                *fail*
-               (apply #',(first form) ,result))))
+               (apply #',(first form) ,operands))))
       form))
 
 (setf (get 'matches 'assertion) t)
@@ -177,58 +187,70 @@
                         (diagnostic 'literal-snapshot-failure))
                   snapshot)))
 
+(defun call-with-assertion (evaluate recording-options form steps positive location
+                            &optional snapshot-expected literal-index package-name source)
+  (let ((start (get-internal-real-time))
+        (inspection (make-inspection)))
+    (handler-bind
+        ((error (lambda (condition)
+                  (let ((result *fail*)
+                        (arguments (reverse (inspection-arguments inspection)))
+                        (stacks (dissect:stack))
+                        (duration (rove/core/stats::calc-duration start)))
+                    (multiple-value-bind (desc class-fn) (funcall recording-options)
+                      (%okng-record form result arguments steps stacks condition duration
+                                    desc class-fn positive location)))
+                  (unless (debug-on-error-p)
+                    (return-from call-with-assertion *fail*)))))
+      (let ((result (funcall evaluate inspection)))
+        (cond
+          (snapshot-expected
+           (let ((package (find-package package-name)))
+             (multiple-value-bind (desc class-fn) (funcall recording-options)
+               (record-snapshot form result snapshot-expected package steps start
+                                desc class-fn positive location source))))
+          (literal-index
+           (let ((arguments (reverse (inspection-arguments inspection))))
+             (multiple-value-bind (desc class-fn) (funcall recording-options)
+               (record-literal-expectation
+                form result arguments steps start desc class-fn location
+                (inspection-operands inspection) literal-index (find-package package-name) source))))
+          (t
+           (let ((arguments (reverse (inspection-arguments inspection)))
+                 (duration (rove/core/stats::calc-duration start)))
+             (multiple-value-bind (desc class-fn) (funcall recording-options)
+               (%okng-record form result arguments steps nil nil duration
+                             desc class-fn positive location)))))))))
+
 (defmacro %okng (form desc class-fn positive &optional literal-updates)
   (let* ((literal-index (when literal-updates (literal-expectation-index form)))
-         (operands (when literal-index (gensym "OPERANDS")))
-         (form-steps (form-steps form))
-         (form (gensym "FORM"))
-         (expanded-form (first form-steps))
-         (result (gensym "RESULT"))
-         (arguments (gensym "ARGUMENTS"))
-         (steps (gensym "STEPS"))
-         (e (gensym "E"))
-         (start (gensym "START"))
-         (block-label (gensym "BLOCK"))
-         (source-location (gensym "SOURCE-LOCATION"))
-         (file (source-filename)))
-    `(let* ((,start (get-internal-real-time))
-            (,form ',expanded-form)
-            (,arguments nil)
-            (,steps ',(reverse form-steps))
-            (,source-location
-              #-sbcl nil
-              #+sbcl
-              ,(if file
-                   `(cons ,file (multiple-value-list (sb-c::compile-file-line)))
-                   nil)))
-       (block ,block-label
-         (handler-bind
-             ((error (lambda (,e)
-                       (%okng-record ,form *fail* (reverse ,arguments) ,steps
-                                     (dissect:stack) ,e (rove/core/stats::calc-duration ,start)
-                                     ,desc ,class-fn ,positive ,source-location)
-                       (unless (debug-on-error-p)
-                         (return-from ,block-label *fail*)))))
-           ,(cond
-              ((and (consp expanded-form) (eq (first expanded-form) 'matches))
-               (destructuring-bind (value literal) (rest expanded-form)
-                 (check-type literal string)
-                 `(record-snapshot ,form ,value ,literal
-                                   (find-package ,(package-name *package*))
-                                   ,steps ,start ,desc ,class-fn ,positive ,source-location
-                                   ',(when positive (compiled-snapshot-source)))))
-              (literal-index
-               `(let* ((,operands nil)
-                       (,result (form-inspect ,expanded-form ,arguments ,operands)))
-                  (record-literal-expectation
-                   ,form ,result (reverse ,arguments) ,steps ,start ,desc ,class-fn ,source-location
-                   ,operands ,literal-index (find-package ,(package-name *package*))
-                   ',(compiled-snapshot-source))))
-              (t
-               `(let ((,result (form-inspect ,expanded-form ,arguments)))
-                  (%okng-record ,form ,result (reverse ,arguments) ,steps nil nil
-                                (rove/core/stats::calc-duration ,start)
-                                ,desc ,class-fn ,positive ,source-location)))))))))
+         (steps (form-steps form))
+         (expanded-form (first steps))
+         (inspection (gensym "INSPECTION"))
+         (file (source-filename))
+         (snapshot-p (and (consp expanded-form) (eq (first expanded-form) 'matches))))
+    (when snapshot-p
+      (destructuring-bind (value literal) (rest expanded-form)
+        (declare (ignore value))
+        (check-type literal string)))
+    `(call-with-assertion
+      (lambda (,inspection)
+        (declare (ignorable ,inspection))
+        ,(if snapshot-p
+             (second expanded-form)
+             `(form-inspect ,expanded-form ,inspection ,literal-index)))
+      (lambda () (values ,desc ,class-fn))
+      ',expanded-form
+      ',(reverse steps)
+      ,positive
+      #-sbcl nil
+      #+sbcl ,(when file `(cons ,file (multiple-value-list (sb-c::compile-file-line))))
+      ,@(when (or snapshot-p literal-index)
+          `(,(when snapshot-p (third expanded-form))
+            ,literal-index
+            ,(package-name *package*)
+            ',(when (or (and snapshot-p positive) literal-index)
+                (compiled-snapshot-source)))))))
 
 (defun ok-assertion-class (result error)
   (declare (ignore error))
