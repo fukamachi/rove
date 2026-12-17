@@ -45,9 +45,8 @@ exec ros -Q -- $0 "$@"
                  (declare #+sbcl (sb-ext:muffle-conditions cl:warning))
                (handler-bind ((cl:warning #'muffle-warning))
                  (asdf:load-system
-                  system-name :force (if rove:*update-snapshots*
-                                         (rove/core/suite/file:system-load-force system-name)
-                                         (coverage-enabled-p)))))
+                  system-name :force (and (not rove:*update-snapshots*)
+                                          (coverage-enabled-p)))))
              (asdf:test-system system-name)
              (unless rove/core/suite:*last-suite-report*
                (rove:run system-name)))

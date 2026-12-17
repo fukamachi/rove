@@ -21,7 +21,8 @@
                 #:require-snapshot-update-support
                 #:finish-snapshots)
   (:import-from #:rove/core/suite/file
-                #:system-load-force
+                #:*snapshot-compile-outputs*
+                #:load-system-for-snapshot-update
                 #:system-packages)
   (:export #:run-suite-tests
            #:run-system
@@ -64,7 +65,7 @@
           (test-count 0))
       #+quicklisp (ql:quickload system-name :silent t)
       (cond (*update-snapshots*
-             (asdf:load-system system-name :force (system-load-force system)))
+             (load-system-for-snapshot-update system))
             #-quicklisp
             (t (asdf:load-system system-name)))
 
@@ -116,9 +117,11 @@
             (stats-results *stats*))))
 
 (defun run-system-tests (system-designators)
-  (let ((system-designators (if (listp system-designators)
-                                system-designators
-                                (list system-designators))))
+  (let ((*snapshot-compile-outputs* (when *update-snapshots*
+                                      (make-hash-table :test 'equal)))
+        (system-designators (if (listp system-designators)
+                               system-designators
+                               (list system-designators))))
     (call-with-suite
      (lambda ()
        (dolist (system system-designators)
