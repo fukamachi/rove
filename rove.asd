@@ -18,6 +18,7 @@
                "rove/tests/main"
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
+               "rove/tests/two-packages-in-file"
                "rove/tests/summary"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
