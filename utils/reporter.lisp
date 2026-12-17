@@ -7,8 +7,14 @@
         #:rove/misc/color)
   (:import-from #:rove/core/snapshot
                 #:snapshot-failure-p)
-  (:export #:format-failure-tests))
+  (:export #:format-failure-tests
+           #:package-qualified-name))
 (in-package #:rove/utils/reporter)
+
+(defun package-qualified-name (name)
+  (let ((package (symbol-package name)))
+    (when package
+      (format nil "~(~A::~A~)" (package-name package) (symbol-name name)))))
 
 (defun enough-namestring* (path &optional (defaults *default-pathname-defaults*))
   (let ((enough-path (enough-namestring path defaults)))

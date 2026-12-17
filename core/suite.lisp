@@ -53,6 +53,11 @@
              (format stream "No tests found for system ~A."
                      (no-tests-found-system-name condition)))))
 
+(defgeneric call-with-system-load-output (stats function)
+  (:method (stats function)
+    (declare (ignore stats))
+    (funcall function)))
+
 (defgeneric run-system (system)
   (:method ((system symbol))
     (run-system (asdf:find-system system)))
@@ -63,11 +68,14 @@
           (*warn-on-empty-system* nil)
           (system-name (asdf:component-name system))
           (test-count 0))
-      #+quicklisp (ql:quickload system-name :silent t)
-      (cond (*update-snapshots*
-             (load-system-for-snapshot-update system))
-            #-quicklisp
-            (t (asdf:load-system system-name)))
+      (call-with-system-load-output
+       *stats*
+       (lambda ()
+         #+quicklisp (ql:quickload system-name :silent t)
+         (cond (*update-snapshots*
+                (load-system-for-snapshot-update system))
+               #-quicklisp
+               (t (asdf:load-system system-name)))))
 
       (system-tests-begin *stats* system)
       (flet ((run-and-count-suite (suite)

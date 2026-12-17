@@ -215,11 +215,15 @@ Evaluates before/after running a each test in the package.
 (run :myapp/tests)                              ; Defaults to spec-style output.
 (run :myapp/tests :style :spec)                 ; Detailed test output.
 (run :myapp/tests :style :dot)                  ; One-dot-per-test output.
+(run :myapp/tests :style :quiet)                ; Failure lines and a final total.
 (run :myapp/tests :style :none)                 ; Minimal test output with filenames only.
 (run :myapp/tests :marks '(not :slow))
 (run :myapp/tests :shard 0 :shards 4)
 (run :myapp/tests :env '(("APP_ENV" . "test")))
 ```
+
+`:quiet` prints one `ERROR` line per failure and ends with a `TOTAL` line.
+The `log:` path on that line contains standard output and standard error from the tests.
 
 `:shard` / `:shards` split the selected tests across CI jobs. Each test is assigned to a shard by a hash of its name, so the split is stable across runs and balanced across suites. `shard` must be an integer with `0 <= shard < shards` (convert 1-based CI indices yourself). Suites with no selected tests are skipped entirely, including `setup` / `teardown`.
 
