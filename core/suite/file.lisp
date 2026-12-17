@@ -3,6 +3,9 @@
   (:export #:resolve-file
            #:system-files
            #:system-load-force
+           #:*snapshot-compile-outputs*
+           #:load-system-for-snapshot-update
+           #:invalidate-snapshot-compile-outputs
            #:file-package))
 (in-package #:rove/core/suite/file)
 
@@ -149,6 +152,39 @@ translations may be reconfigured during an interactive session."
                                  (uiop:string-prefix-p prefix component))
                                (package-inferred-system-component-names system))))
         t)))
+
+(defvar *snapshot-compile-outputs* nil)
+
+(defun remember-snapshot-compile-outputs (system)
+  (let ((operation (asdf:make-operation 'asdf:compile-op)))
+    (dolist (component (component-source-files system))
+      (let ((source (probe-file (asdf:component-pathname component))))
+        (when source
+          (dolist (output (asdf:output-files operation component))
+            (pushnew output (gethash source *snapshot-compile-outputs*) :test #'equal)))))))
+
+(defun call-with-fresh-asdf-cache (thunk &key override-forcing)
+  (let ((session-package (find-package :asdf/session)))
+    (if session-package
+        (uiop:symbol-call session-package :call-with-asdf-session thunk
+                          :override t :override-cache t :override-forcing override-forcing)
+        (uiop:symbol-call :asdf/cache :call-with-asdf-cache thunk :override t))))
+
+(defun load-system-for-snapshot-update (system)
+  (let ((force (system-load-force system)))
+    (call-with-fresh-asdf-cache
+     (lambda ()
+       (asdf:load-system system :force force)
+       (when *snapshot-compile-outputs*
+         (dolist (target (if (eq force t) (list system) force))
+           (remember-snapshot-compile-outputs (asdf:find-system target)))))
+     :override-forcing t)))
+
+(defun invalidate-snapshot-compile-outputs (source)
+  (when *snapshot-compile-outputs*
+    (dolist (output (gethash source *snapshot-compile-outputs*))
+      (when (probe-file output)
+        (delete-file output)))))
 
 (defun system-source-files (system)
   "The CL-SOURCE-FILE components of SYSTEM, or of its subsystems if it is a
