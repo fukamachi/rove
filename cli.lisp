@@ -7,12 +7,12 @@
   (:import-from #:rove/core/marks)
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet)
-  (:import-from #:rove/reporter/json)
+  (:import-from #:rove/reporter/jsonl)
   (:export #:main))
 (in-package #:rove/cli)
 
 (defstruct cli-options
-  list-tests matcher marks shard shards timeout durations)
+  list-tests marks shard shards timeout durations)
 
 (defun reject-reader-label (stream subchar argument)
   (declare (ignore stream subchar argument))
@@ -36,9 +36,6 @@
     (error "Missing value after ~A." option))
   (handler-case
       (cond
-        ((string= option "--match")
-         (setf (cli-options-matcher options)
-               (rove::compile-wild-card (string-downcase text) :whole-string t)))
         ((string= option "--marks")
          (setf (cli-options-marks options)
                (rove/core/marks:normalize-mark-expr (read-option-value text))))
@@ -76,13 +73,13 @@
                   (unless name
                     (error "Missing reporter after ~A." argument))
                   (setf rove:*default-reporter*
-                        (or (find name '(:quiet :spec :dot :json) :test #'string-equal)
+                        (or (find name '(:quiet :spec :dot :jsonl) :test #'string-equal)
                             (error "Unknown reporter ~S." name)))))
                ((string= argument "--disable-colors")
                 (setf colors nil))
                ((string= argument "--list")
                 (setf (cli-options-list-tests options) t))
-               ((member argument '("--match" "--marks" "--shard" "--timeout" "--durations")
+               ((member argument '("--marks" "--shard" "--timeout" "--durations")
                         :test #'string=)
                 (parse-option-value options argument (pop arguments)))
                ((uiop:string-prefix-p "-" argument)
@@ -168,8 +165,8 @@
              (rove/reporter::summary-results interrupted-reporter)))
          (results (append (rove/reporter::invocation-results invocation) interrupted-results))
          (failed (or (some #'failed-result-p results)
-                     (and (typep invocation 'rove/reporter/json::json-invocation)
-                          (rove/reporter/json::invocation-plan-mismatch-p invocation)))))
+                     (and (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+                          (rove/reporter/jsonl::invocation-plan-mismatch-p invocation)))))
     (cond ((and condition (not failed))
            (values 2 condition results))
           ((and (null results) (not failed) (not list-tests))
@@ -178,14 +175,15 @@
                                                          "No tests match the selection for ~S."
                                                          "No tests found for ~S.")
                                      :format-arguments (list target))))
-          (t (values (if failed 1 0) condition results)))))
+          (t
+           (unless (or list-tests (typep invocation 'rove/reporter/jsonl::jsonl-invocation))
+             (rove/reporter::finish-report-invocation invocation results))
+           (values (if failed 1 0) condition results)))))
 
 (defun matches-selection-p (name options)
-  (let ((matcher (cli-options-matcher options))
-        (marks (cli-options-marks options))
+  (let ((marks (cli-options-marks options))
         (shards (cli-options-shards options)))
-    (and (or (null matcher) (funcall matcher (string-downcase (symbol-name name))))
-         (or (null marks)
+    (and (or (null marks)
              (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))
          (or (null shards)
              (rove/core/suite/package::test-in-shard-p name (cli-options-shard options) shards)))))
@@ -199,8 +197,8 @@
 
 (defun emit-test-record (invocation stream label type &optional seconds)
   (cond
-    ((typep invocation 'rove/reporter/json::json-invocation)
-     (rove/reporter/json::emit
+    ((typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+     (rove/reporter/jsonl::emit
       (rove/reporter::invocation-load-stats invocation)
       (append (list (cons "type" type)
                     (cons "package" (car label))
@@ -225,8 +223,7 @@
          (listed (when list-tests (make-hash-table :test 'eq)))
          (filtered-p nil)
          (rove/core/suite/package::*test-filter*
-           (when (or list-tests (cli-options-matcher options)
-                     (cli-options-marks options) (cli-options-shards options))
+           (when (or list-tests (cli-options-marks options) (cli-options-shards options))
              (lambda (name)
                (cond ((not (matches-selection-p name options)) (setf filtered-p t) nil)
                      (listed (setf (gethash name listed) (test-label name)) nil)
@@ -253,7 +250,7 @@
   (rove/reporter::call-with-report-invocation
    invocation
    (lambda ()
-     (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :json))
+     (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :jsonl))
                               *standard-output*
                               *trace-output*)))
        (multiple-value-bind (status condition results)
@@ -261,10 +258,8 @@
                  (t (handler-case
                         (run-selected-target target invocation options stream)
                       (error (condition) (values 2 condition)))))
-         (cond ((typep invocation 'rove/reporter/json::json-invocation)
-                (rove/reporter/json::finish-json-invocation invocation results (zerop status) condition))
-               ((and (/= status 2) (not (cli-options-list-tests options)))
-                (rove/reporter::finish-report-invocation invocation results)))
+         (when (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+           (rove/reporter/jsonl::finish-jsonl-invocation invocation results (zerop status) condition))
          (values status condition))))))
 
 (defun report-error (condition invocation)
@@ -288,17 +283,17 @@
             (multiple-value-bind (target rove:*enable-colors* options parse-error)
                 (handler-case (parse-arguments arguments)
                   (error (condition) (values nil nil nil condition)))
-              (when (and parse-error (not (eq rove:*default-reporter* :json)))
+              (when (and parse-error (not (eq rove:*default-reporter* :jsonl)))
                 (error parse-error))
               (setf plain-list-p (and options (cli-options-list-tests options)
-                                      (not (eq rove:*default-reporter* :json))))
+                                      (not (eq rove:*default-reporter* :jsonl))))
               (when plain-list-p
                 (setf rove:*default-reporter* :quiet))
               (setf invocation
                     (case rove:*default-reporter*
                       (:quiet (rove/reporter/quiet::make-quiet-invocation
                                (if plain-list-p (make-broadcast-stream) *standard-output*)))
-                      (:json (rove/reporter/json::make-json-invocation *standard-output*))
+                      (:jsonl (rove/reporter/jsonl::make-jsonl-invocation *standard-output*))
                       (t (make-instance 'rove/reporter::report-invocation
                                         :run-style rove:*default-reporter*
                                         :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))

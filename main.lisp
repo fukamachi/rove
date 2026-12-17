@@ -31,7 +31,7 @@
                 #:spec-reporter)
   (:import-from #:rove/reporter/dot)
   (:import-from #:rove/reporter/quiet)
-  (:import-from #:rove/reporter/json)
+  (:import-from #:rove/reporter/jsonl)
   (:import-from #:uiop)
   (:import-from #:cl-ppcre)
   (:export #:run
@@ -119,16 +119,16 @@
         (begin-snapshot-run *stats*)
         (run-system-tests target)))))
 
-(defun compile-wild-card (pattern &key whole-string)
+(defun compile-wild-card (pattern)
   (check-type pattern string)
   (let* ((regex-string
-           (format nil (if whole-string "\\A~{~A~}\\z" "^~{~A~}$")
+           (format nil "^~{~A~}$"
                    (mapcar (lambda (part)
                              (if (string= "*" part)
                                  ".*"
                                  (ppcre:quote-meta-chars part)))
                            (ppcre:split "(\\*)" pattern :with-registers-p t))))
-         (re (ppcre:create-scanner regex-string :single-line-mode whole-string)))
+         (re (ppcre:create-scanner regex-string)))
     (lambda (value)
       (check-type value string)
       (and (ppcre:scan re value)

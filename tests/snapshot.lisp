@@ -156,6 +156,19 @@ last\"))
          (remprop counter 'count))))))
 
 #+sbcl
+(rove:deftest update-preserves-reporter-on-reload
+  (let ((body "~A~%(deftest checks (ok (matches \"actual\" ~S)))")
+        (reload "(load (asdf:system-relative-pathname \"rove\" \"main.lisp\"))"))
+    (call-with-fixture
+     (format nil body reload "old")
+     (lambda (file package system fasl)
+       (declare (ignore fasl))
+       (multiple-value-bind (passed output) (run-fixture system :update t)
+         (rove:ok passed (unless passed output)))
+       (rove:ok (string= (fixture-source package (format nil body reload "actual"))
+                         (uiop:read-file-string file :external-format :utf-8)))))))
+
+#+sbcl
 (rove:deftest update-suite-and-test
   (dolist (entry (list #'rove:run-suite #'rove:run-test))
     (call-with-fixture
