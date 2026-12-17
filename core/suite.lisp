@@ -23,7 +23,7 @@
   (:import-from #:rove/core/suite/file
                 #:*snapshot-compile-outputs*
                 #:load-system-for-snapshot-update
-                #:system-packages)
+                #:inferred-system-packages)
   (:export #:run-suite-tests
            #:run-system
            #:run-test-functions
@@ -105,16 +105,8 @@
         (with-context (context :name system-name :kind :system)
           (typecase system
             (asdf:package-inferred-system
-             (let ((package (find-package (string-upcase system-name))))
-               (dolist (dependency-package (system-packages system))
-                 (let ((suite (package-suite dependency-package)))
-                   (when suite
-                     (run-and-count-suite suite))))
-
-               (when package
-                 (let ((suite (package-suite package)))
-                   (when suite
-                     (run-and-count-suite suite))))))
+             (dolist (package (inferred-system-packages system))
+               (run-and-count-suite (package-suite package))))
             (otherwise
              (dolist (suite (system-suites system))
                (run-and-count-suite suite))))))
