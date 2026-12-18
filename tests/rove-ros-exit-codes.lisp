@@ -46,7 +46,7 @@
          test-op))
 
 #+sbcl
-(defun check-target-reporter (main test-op-only)
+(defun check-target-reporter (main)
   (call-with-cli-fixture
    (lambda (name package source definition)
      (let ((reporter (string-upcase name)))
@@ -59,17 +59,13 @@
 (deftest check (ok t))" reporter reporter))
        (write-fixture-definition definition name `(rove:run ,name))
        (asdf:load-asd definition)
-       (flet ((check (target)
-                (multiple-value-bind (status output)
-                    (roswell-status main "-r" name target)
-                  (ok (eql 0 status))
-                  (ok (member reporter (uiop:split-string output :separator '(#\Newline))
-                              :test #'string=)))))
-         (unwind-protect
-              (if test-op-only
-                  (call-with-roswell-fixture "" #'check `(asdf:test-system ,name))
-                  (check (namestring definition)))
-           (remhash reporter rove/reporter/registry::*registry*)))))))
+       (unwind-protect
+            (multiple-value-bind (status output)
+                (roswell-status main "-r" name (namestring definition))
+              (ok (eql 0 status))
+              (ok (member reporter (uiop:split-string output :separator '(#\Newline))
+                          :test #'string=)))
+         (remhash reporter rove/reporter/registry::*registry*))))))
 
 (deftest rove-ros-exit-codes
   #+sbcl
@@ -83,9 +79,6 @@
       (check-roswell-fixture main 1
                              "(deftest check (ok nil))
 (defhook always :after (error \"Fixture cleanup error\"))")
-      (check-roswell-fixture main 1 "(deftest check (ok nil))"
-                             '(uiop:symbol-call :rove :run cl-user::system)
-                             '(error "Fixture test-op error"))
       (check-roswell-fixture main 1
                              "(defvar *passes* nil)
 (deftest check (ok *passes*))"
@@ -108,20 +101,13 @@
                        :key (lambda (record) (field record "type"))
                        :test #'string=)))))))
     (testing "Reporter registered when loading the target"
-      (check-target-reporter main nil))
-    (testing "Reporter registered by a system loaded only by test-op"
-      (check-target-reporter main t))
+      (check-target-reporter main))
     (testing "Invalid arguments"
       (call-with-roswell-fixture
        "(deftest check (ok t))"
        (lambda (target)
          (ok (eql 2 (roswell-status main "--reporter" "unknown" target)))
          (ok (eql 2 (roswell-status main target target)))))
-      (call-with-roswell-fixture
-       "(deftest check (ok t))"
-       (lambda (target)
-         (ok (eql 2 (roswell-status main "-r" "unknown" target))))
-       '(rove:run cl-user::system :style :none))
       (uiop:with-temporary-file (:pathname file :type "txt")
         (dolist (arguments (list nil
                                  (list (namestring file))

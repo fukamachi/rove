@@ -73,29 +73,21 @@ exec ros -Q -- $0 "$@"
                                    :test #'equal)
                              ,@body))))))
 
-(defun ensure-requested-reporter (style name)
-  (unless (or (member style '(:spec :quiet :dot :jsonl :none :auto))
-              (rove/reporter/registry:get-reporter style))
-    (handler-case
-        (rove/reporter::make-reporter style)
-      (error (condition)
-        (error "Cannot use reporter ~S: ~A" name condition)))))
-
 (defun parse-argv (argv)
-  (loop with reporter-name
-        for option = (pop argv)
+  (loop for option = (pop argv)
         while option
         do (case-equal option
              (("-r" "--reporter")
-              (setf reporter-name (or (pop argv)
-                                      (error "Missing reporter after ~A." option))))
+              (setf rove:*default-reporter*
+                    (intern (string-upcase (or (pop argv)
+                                               (error "Missing reporter after ~A." option)))
+                            :keyword)))
              (("--update-snapshots")
               (setf rove:*update-snapshots* t))
              (("--disable-colors")
               (setf rove:*enable-colors* nil))
              (otherwise
-              (return (values (cons option argv) reporter-name))))
-        finally (return (values nil reporter-name))))
+              (return (cons option argv))))))
 
 (defun print-usage ()
   (format *error-output* "~&Usage: rove [option...] test-file
@@ -185,27 +177,20 @@ Options:
 
 (defun invocation-status (argv)
   (handler-case
-      (multiple-value-bind (targets reporter-name) (parse-argv argv)
-        (destructuring-bind (&optional target &rest extra) targets
-          (rove/core/snapshot:require-snapshot-update-support (lisp-implementation-type))
-          (unless target
+      (destructuring-bind (&optional target &rest extra) (parse-argv argv)
+        (rove/core/snapshot:require-snapshot-update-support (lisp-implementation-type))
+        (unless target
+          (print-usage)
+          (return-from invocation-status 2))
+        (when extra
+          (error "Unexpected argument ~S. Supply one test file." (first extra)))
+        (let ((file (probe-file target)))
+          (unless file
             (print-usage)
-            (return-from invocation-status 2))
-          (when extra
-            (error "Unexpected argument ~S. Supply one test file." (first extra)))
-          (let ((file (probe-file target)))
-            (unless file
-              (print-usage)
-              (error "~A not found." target))
-            (unless (member (pathname-type file) '("lisp" "asd") :test #'string=)
-              (error "Invalid file type."))
-            (let* ((style (when reporter-name
-                            (intern (string-upcase reporter-name) :keyword)))
-                   (rove:*default-reporter* (or style rove:*default-reporter*))
-                   (status (run-file-status file)))
-              (when (and style (/= status 2))
-                (ensure-requested-reporter style reporter-name))
-              status))))
+            (error "~A not found." target))
+          (unless (member (pathname-type file) '("lisp" "asd") :test #'string=)
+            (error "Invalid file type."))
+          (run-file-status file)))
     (error (condition)
       (format *error-output* "~&Error: ~A~%" condition)
       2)))
@@ -214,6 +199,7 @@ Options:
   (with-handle-interrupt
     (let ((rove:*update-snapshots* rove:*update-snapshots*)
           (rove:*enable-colors* rove:*enable-colors*)
+          (rove:*default-reporter* rove:*default-reporter*)
           (rove:*last-suite-report* nil))
       (uiop:quit (invocation-status argv)))))
 
