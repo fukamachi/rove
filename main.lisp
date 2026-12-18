@@ -34,6 +34,9 @@
   (:import-from #:rove/reporter/dot)
   (:import-from #:rove/reporter/quiet)
   (:import-from #:rove/reporter/jsonl)
+  (:import-from #:rove/ci/github-annotations
+                #:call-with-annotation-output
+                #:emit-annotations)
   (:import-from #:uiop)
   (:import-from #:cl-ppcre)
   (:export #:run
@@ -142,9 +145,14 @@ randomized run, the third value includes :SEED set to the seed used."))
         seed
         (lambda ()
           (with-local-envs env
-            (with-reporter (if style-supplied-p style (resolve-default-reporter))
-              (begin-snapshot-run *stats*)
-              (run-system-tests target)))))))))
+            (call-with-annotation-output
+             (lambda (output)
+               (multiple-value-bind (passed results)
+                   (with-reporter (if style-supplied-p style (resolve-default-reporter))
+                     (begin-snapshot-run *stats*)
+                     (run-system-tests target))
+                 (emit-annotations output results)
+                 (values passed results)))))))))))
 
 (defun compile-wild-card (pattern)
   (check-type pattern string)

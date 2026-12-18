@@ -112,7 +112,8 @@
                              (with-indent (stream +4)
                                (print-source-location stream f
                                                       :type
-                                                      (if (uiop:getenv "GITHUB_ACTIONS")
+                                                      (if (and (uiop:getenv "GITHUB_ACTIONS")
+                                                               (uiop:getenvp "GITHUB_WORKSPACE"))
                                                           :github
                                                           :file)))))
                          (fresh-line stream)
