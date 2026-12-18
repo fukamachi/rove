@@ -288,7 +288,7 @@
                              (values-list values))
                          (rove/core/stats:call-with-report-phase reporter nil nil nil function))
                     (emit-failures reporter)
-                    (unless (or invocation (cli-owner-p reporter))
+                    (unless (or (typep invocation 'jsonl-invocation) (cli-owner-p reporter))
                       (emit-total reporter (rove/reporter::summary-results reporter) ok)))))
                (t (funcall function))))))))
 
