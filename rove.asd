@@ -28,6 +28,7 @@
                "rove/tests/cli-select"
                "rove/tests/cli-rerun"
                "rove/tests/cli-bail"
+               "rove/tests/cli-randomize"
                "rove/tests/agent-default-reporter"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"

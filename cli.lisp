@@ -12,7 +12,7 @@
 (in-package #:rove/cli)
 
 (defstruct cli-options
-  list-tests marks shard shards timeout durations failed-file rerun bail)
+  list-tests marks shard shards timeout durations failed-file rerun bail seed)
 
 (defun reject-reader-label (stream subchar argument)
   (declare (ignore stream subchar argument))
@@ -65,6 +65,10 @@
          (let ((count (parse-integer text)))
            (check-type count (integer 1))
            (setf (cli-options-bail options) count)))
+        ((string= option "--seed")
+         (let ((seed (parse-integer text)))
+           (check-type seed (integer 0))
+           (setf (cli-options-seed options) seed)))
         (t
          (let ((count (parse-integer text)))
            (check-type count (integer 0))
@@ -82,7 +86,7 @@
           while argument
           for reporter-p = (member argument '("-r" "--reporter") :test #'string=)
           for value-option-p = (member argument '("--marks" "--shard" "--timeout" "--durations"
-                                                "--failed-file" "--rerun" "--bail")
+                                                "--failed-file" "--rerun" "--bail" "--seed")
                                        :test #'string=)
           for value = (when (or reporter-p value-option-p) (pop arguments))
           when (or (null parse-error) (string= argument "--failed-file"))
@@ -98,6 +102,9 @@
                       (setf colors nil))
                      ((string= argument "--list")
                       (setf (cli-options-list-tests options) t))
+                     ((string= argument "--randomize")
+                      (unless (cli-options-seed options)
+                        (setf (cli-options-seed options) t)))
                      (value-option-p
                       (parse-option-value options argument value directory))
                      ((uiop:string-prefix-p "-" argument)
@@ -141,7 +148,7 @@
                    (lambda ()
                      (let ((*package* (find-package :cl-user)))
                        (rove/core/suite/package:load-test-file-packages path))))))
-    (dolist (package packages)
+    (dolist (package (rove/core/suite:shuffle-for-run packages))
       (let ((suite (rove:find-suite package)))
         (when (and suite (rove:suite-tests suite))
           (rove:run-suite suite :style rove:*default-reporter*))))))
@@ -322,7 +329,10 @@
     (multiple-value-bind (condition interrupted-reporter run-info)
         (rove/core/suite:call-with-run-bail
          (cli-options-bail options)
-         (lambda () (run-target-catching-error target invocation)))
+         (lambda ()
+           (rove/core/suite:call-with-run-seed
+            (cli-options-seed options)
+            (lambda () (run-target-catching-error target invocation)))))
       (let ((stop-count (getf run-info :stopped-after)))
         (handler-case
             (multiple-value-bind (status condition results)
@@ -338,8 +348,8 @@
                                      filtered-p
                                      (unknown-rerun-name rerun-names)
                                      stop-count))
-              (values status condition results stop-count))
-          (error (condition) (values 2 condition nil stop-count)))))))
+              (values status condition results run-info))
+          (error (condition) (values 2 condition nil run-info)))))))
 
 (defun run-invocation (target invocation parse-error options stream)
   (rove/reporter::call-with-report-invocation
@@ -348,14 +358,14 @@
      (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :jsonl))
                               *standard-output*
                               *trace-output*)))
-       (multiple-value-bind (status condition results stop-count)
+       (multiple-value-bind (status condition results run-info)
            (cond (parse-error (values 2 parse-error))
                  (t (handler-case
                         (run-selected-target target invocation options stream)
                       (error (condition) (values 2 condition)))))
          (handler-case
              (write-failed-file (cli-options-failed-file options) status condition results
-                                (or stop-count (cli-options-list-tests options)))
+                                (or (getf run-info :stopped-after) (cli-options-list-tests options)))
            (error (write-error)
              (setf status 2 condition write-error)))
          (handler-case
@@ -366,7 +376,7 @@
                     (rove/reporter::finish-report-invocation invocation results)))
            (error (report-error)
              (setf status 2 condition report-error)))
-         (values status condition stop-count))))))
+         (values status condition run-info))))))
 
 (defun report-error (condition invocation)
   (format *error-output* "ERROR ~A~@[  log: ~A~]~%"
@@ -384,7 +394,7 @@
         (rove:*report-stream* (make-synonym-stream '*standard-output*))
         (rove/core/suite::*started-systems* (make-hash-table :test 'equal))
         (rove/core/suite::*verbose-system-load* t))
-    (multiple-value-bind (status condition stopped-after)
+    (multiple-value-bind (status condition run-info)
         (handler-case
             (multiple-value-bind (target rove:*enable-colors* options parse-error)
                 (parse-arguments arguments)
@@ -407,9 +417,13 @@
               (run-invocation target invocation parse-error options *standard-output*))
           (error (condition)
             (values 2 condition)))
-      (when stopped-after
-        (format *error-output* "Bail after ~D failed deftest~:P. Remaining tests were not run.~%"
-                stopped-after))
+      (let ((stopped-after (getf run-info :stopped-after))
+            (seed (getf run-info :seed)))
+        (when stopped-after
+          (format *error-output* "Bail after ~D failed deftest~:P. Remaining tests were not run.~%"
+                  stopped-after))
+        (when seed
+          (format *error-output* "Randomized order. Replay with --seed ~D~%" seed)))
       (cond (condition (report-error condition invocation))
             (plain-list-p (delete-file (rove/reporter/quiet::invocation-log-path invocation))))
       status)))

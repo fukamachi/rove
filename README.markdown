@@ -91,6 +91,8 @@ interrupted run.
 | `--shard I/N` | Run shard `I` of `N` with the same assignment as `rove:run :shard I :shards N`. The index is zero-based and must satisfy `0 <= I < N`. |
 | `--timeout SECONDS` | Set a positive default timeout per deftest, for example `--timeout 0.5`. A deftest's own `:timeout` takes precedence. Quiet timeout failures show the limit in the `ERROR` line. |
 | `--bail N` | Stop after N failed deftests. N must be a positive integer. |
+| `--randomize` | Shuffle suites and deftests and print the replay seed on stderr. |
+| `--seed N` | Shuffle using seed N, a non-negative integer. Implies `--randomize`. |
 | `--durations N` | Show up to `N` deftests with their elapsed seconds, slowest first. Each deftest appears once per CLI invocation, using its longest elapsed time if it ran more than once. Use `0` for no duration lines. Quiet output uses `DURATION package::name SECONDSs` lines before `TOTAL`. Spec and dot append those lines after their normal output. |
 | `--failed-file PATH` | Write each failed deftest's name once, one per line. A passing run leaves an empty file. |
 | `--rerun PATH` | Run the deftests named in the file with their usual suite setup, teardown and hooks. An empty file selects no deftests. A missing file or unknown name exits with code `2`. |

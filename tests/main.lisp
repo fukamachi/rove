@@ -73,6 +73,7 @@
   (assert (rove:run :rove/tests/cli-select))
   (assert (rove:run :rove/tests/cli-rerun))
   (assert (rove:run :rove/tests/cli-bail))
+  (assert (rove:run :rove/tests/cli-randomize))
   (assert (rove:run :rove/tests/agent-default-reporter))
   (assert (rove:run :rove/tests/snapshot))
   #+sbcl
