@@ -29,6 +29,7 @@
                "rove/tests/cli-rerun"
                "rove/tests/cli-bail"
                "rove/tests/cli-randomize"
+               "rove/tests/github-annotations"
                "rove/tests/agent-default-reporter"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
