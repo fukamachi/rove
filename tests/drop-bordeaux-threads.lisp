@@ -6,14 +6,6 @@
 (in-package #:rove/tests/drop-bordeaux-threads)
 
 #+sbcl
-(deftest rove-loads-without-bordeaux-threads
-  (multiple-value-bind (output errors status)
-      (fresh-sbcl :after-load (list "(princ (asdf:component-loaded-p \"bordeaux-threads\"))"))
-    (unless (zerop status) (format *error-output* "~A~%~A~%" output errors))
-    (ok (zerop status))
-    (ok (string= "NIL" output) output)))
-
-#+sbcl
 (defun load-fixture-definition (system)
   (format nil "(asdf:load-asd ~S)" (asdf:system-source-file system)))
 

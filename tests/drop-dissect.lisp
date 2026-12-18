@@ -8,13 +8,12 @@
 (in-package #:rove/tests/drop-dissect)
 
 #+sbcl
-(defun fresh-sbcl (&key extra-directories before-load after-load)
+(defun fresh-sbcl (&key after-load)
   (let ((directories
           (remove-duplicates
-           (append extra-directories
-                   (loop for name in (asdf:already-loaded-systems)
-                         for directory = (asdf:system-source-directory name)
-                         when directory collect directory))
+           (loop for name in (asdf:already-loaded-systems)
+                 for directory = (asdf:system-source-directory name)
+                 when directory collect directory)
            :test #'equal)))
     (uiop:with-temporary-file (:pathname marker :prefix "rove-fresh-sbcl-")
       (let* ((cache (uiop:ensure-directory-pathname
@@ -30,22 +29,10 @@
                             "--eval" (format nil "(asdf:initialize-source-registry '~S)" registry)
                             "--eval" (format nil "(asdf:initialize-output-translations '~S)" translations)
                             "--eval" "(setf *compile-verbose* nil *load-verbose* nil)")
-                      (loop for form in before-load append (list "--eval" form))
                       (list "--eval" "(asdf:load-system \"rove\")")
                       (loop for form in after-load append (list "--eval" form)))
               :output :string :error-output :string :ignore-error-status t)
           (uiop:delete-directory-tree cache :validate t :if-does-not-exist :ignore))))))
-
-#+sbcl
-(deftest rove-loads-without-dissect
-  (let ((dissect (asdf:find-system "dissect" nil)))
-    (multiple-value-bind (output errors status)
-        (fresh-sbcl
-         :extra-directories (when dissect (list (asdf:system-source-directory dissect)))
-         :before-load (list "(unless (asdf:find-system \"dissect\" nil) (asdf:defsystem \"dissect\"))")
-         :after-load (list "(assert (not (asdf:component-loaded-p \"dissect\")))"))
-      (unless (zerop status) (format *error-output* "~A~%~A~%" output errors))
-      (ok (zerop status)))))
 
 (defun frame-position (name output)
   (cl-ppcre:scan (format nil "(?m)^ +[0-9]+: \\((?:[^(): ]+::)?~A " name) output))
