@@ -8,6 +8,7 @@
   (:use-reexport #:rove/reporter)
   (:import-from #:rove/core/suite
                 #:call-with-run-bail
+                #:call-with-run-seed
                 #:run-system-tests)
   (:import-from #:rove/core/suite/package
                 #:*test-filter*
@@ -80,10 +81,15 @@
 (defgeneric run-test (test-name &key style)
   (:documentation "Run a single test function."))
 
-(defgeneric run (target &key style env marks shard shards bail)
-  (:documentation "Run a test system. BAIL is a positive failed-deftest limit or NIL.
-When the limit prevents another deftest from running, the third value
-is a plist with :STOPPED-AFTER set to the limit."))
+(defgeneric run (target &key style env marks shard shards bail seed)
+  (:documentation "Run a test system, returning success and the test results.
+BAIL is a positive failed-deftest limit or NIL. When the limit prevents
+another deftest from running, the third value is a plist with :STOPPED-AFTER
+set to the limit.
+SEED is a non-negative integer to replay an order, T to choose a seed, or
+NIL for the default order.
+The seed shuffles suites and the selected deftests in each suite. For a
+randomized run, the third value includes :SEED set to the seed used."))
 
 (defun ensure-test (test-name)
   (let ((test (get-test test-name)))
@@ -122,7 +128,8 @@ is a plist with :STOPPED-AFTER set to the limit."))
       (run-suite-tests suite))))
 
 (defmethod run (target &key (style nil style-supplied-p) (env *default-env*)
-                            marks shard shards bail)
+                            marks shard shards bail seed)
+  (check-type seed (or null (eql t) (integer 0)))
   (check-type bail (or null (integer 1)))
   (check-shard shard shards)
   (let ((*mark-expr* (and marks (normalize-mark-expr marks)))
@@ -131,10 +138,13 @@ is a plist with :STOPPED-AFTER set to the limit."))
     (call-with-run-bail
      bail
      (lambda ()
-       (with-local-envs env
-         (with-reporter (if style-supplied-p style (resolve-default-reporter))
-           (begin-snapshot-run *stats*)
-           (run-system-tests target)))))))
+       (call-with-run-seed
+        seed
+        (lambda ()
+          (with-local-envs env
+            (with-reporter (if style-supplied-p style (resolve-default-reporter))
+              (begin-snapshot-run *stats*)
+              (run-system-tests target)))))))))
 
 (defun compile-wild-card (pattern)
   (check-type pattern string)
@@ -151,8 +161,8 @@ is a plist with :STOPPED-AFTER set to the limit."))
       (and (ppcre:scan re value)
            t))))
 
-(defun run* (target-pattern &rest args &key style env marks shard shards bail)
-  (declare (ignore style env marks shard shards bail))
+(defun run* (target-pattern &rest args &key style env marks shard shards bail seed)
+  (declare (ignore style env marks shard shards bail seed))
   (let ((target-pattern (etypecase target-pattern
                           (string target-pattern)
                           (symbol (let ((*print-case* :downcase))

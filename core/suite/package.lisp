@@ -48,6 +48,10 @@
            #:test-shard
            #:package-suite
            #:run-suite-tests
+           #:*shuffle-state*
+           #:make-shuffle-state
+           #:shuffle-state-seed
+           #:shuffle-for-run
            #:*before-test-hooks*
            #:*after-test-hooks*))
 (in-package #:rove/core/suite/package)
@@ -75,6 +79,29 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defvar *shard* nil)
 (defvar *shard-count* nil)
+
+(defstruct (shuffle-state (:constructor make-shuffle-state (seed &aux (word seed))))
+  seed
+  word)
+
+(defvar *shuffle-state* nil)
+
+(defun splitmix64 (state)
+  (let* ((word (setf (shuffle-state-word state)
+                     (ldb (byte 64 0) (+ (shuffle-state-word state) #x9E3779B97F4A7C15))))
+         (mixed (ldb (byte 64 0) (* (logxor word (ash word -30)) #xBF58476D1CE4E5B9)))
+         (mixed (ldb (byte 64 0) (* (logxor mixed (ash mixed -27)) #x94D049BB133111EB))))
+    (logxor mixed (ash mixed -31))))
+
+(defun shuffle-for-run (items)
+  "Shuffle a list using the current run seed, when one is bound."
+  (if (and *shuffle-state* (cdr items))
+      (let ((items (coerce items 'vector)))
+        (loop for index downfrom (1- (length items)) above 0
+              for other = (mod (splitmix64 *shuffle-state*) (1+ index))
+              do (rotatef (aref items index) (aref items other)))
+        (coerce items 'list))
+      items))
 
 (defun all-suites ()
   (loop for suite being the hash-value of *package-suites*
@@ -217,7 +244,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 (defmethod run-suite-tests ((suite suite))
   (let* ((suite-name (suite-name suite))
          (*package* (suite-package suite))
-         (tests (selected-suite-tests suite)))
+         (tests (shuffle-for-run (selected-suite-tests suite))))
     (when (toplevel-stats-p *stats*)
       (initialize *stats*))
     (unless (or (and tests (deftest-withheld-p))

@@ -15,6 +15,10 @@
                 #:package-suite
                 #:all-suites
                 #:find-suite
+                #:*shuffle-state*
+                #:make-shuffle-state
+                #:shuffle-state-seed
+                #:shuffle-for-run
                 #:*test-filter*
                 #:*before-test-hooks*
                 #:*after-test-hooks*)
@@ -27,6 +31,8 @@
                 #:inferred-system-packages)
   (:export #:run-suite-tests
            #:call-with-run-bail
+           #:call-with-run-seed
+           #:shuffle-for-run
            #:run-system
            #:run-test-functions
            #:all-suites
@@ -115,10 +121,10 @@
            (with-context (context :name system-name :kind :system)
              (typecase system
                (asdf:package-inferred-system
-                (dolist (package (inferred-system-packages system))
+                (dolist (package (shuffle-for-run (inferred-system-packages system)))
                   (run-and-count-suite (package-suite package))))
                (otherwise
-                (dolist (suite (system-suites system))
+                (dolist (suite (shuffle-for-run (system-suites system)))
                   (run-and-count-suite suite))))))
          (when (and warn-on-empty (zerop test-count))
            (warn 'no-tests-found :system-name system-name))
@@ -150,11 +156,26 @@
   (let ((*bail-state* (or (unless (rove/core/stats::deftest-context-p *stats*)
                             *bail-state*)
                           (when limit (make-bail-state limit)))))
-    (multiple-value-bind (passed results) (funcall function)
+    (multiple-value-bind (passed results info) (funcall function)
       (let ((stopped (stopped-after)))
-        (if stopped
-            (values passed results (list :stopped-after stopped))
+        (if (or stopped info)
+            (values passed results (append (when stopped (list :stopped-after stopped)) info))
             (values passed results))))))
+
+(defun call-with-run-seed (seed function)
+  (let ((*shuffle-state*
+          (or (unless (rove/core/stats::deftest-context-p *stats*)
+                *shuffle-state*)
+              (when seed
+                (make-shuffle-state (if (eq seed t)
+                                        (random (ash 1 64) (make-random-state t))
+                                        seed))))))
+    (multiple-value-bind (passed results info) (funcall function)
+      (if (or *shuffle-state* info)
+          (values passed results (append (when *shuffle-state*
+                                           (list :seed (shuffle-state-seed *shuffle-state*)))
+                                         info))
+          (values passed results)))))
 
 (defun run-system-tests (system-designators)
   (let ((*snapshot-compile-outputs* (when *update-snapshots*
