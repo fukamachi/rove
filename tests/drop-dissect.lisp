@@ -3,42 +3,49 @@
   (:import-from #:cl-ppcre)
   (:import-from #:rove/reporter #:*report-stream*)
   (:import-from #:rove/misc/color #:*enable-colors*)
-  (:import-from #:rove/tests/quiet-reporter #:call-with-fixture))
+  (:import-from #:rove/tests/quiet-reporter #:call-with-fixture)
+  (:export #:fresh-sbcl))
 (in-package #:rove/tests/drop-dissect)
 
 #+sbcl
-(defun load-rove-in-fresh-sbcl ()
+(defun fresh-sbcl (&key extra-directories before-load after-load)
   (let ((directories
           (remove-duplicates
-           (loop for name in (cons "dissect" (asdf:already-loaded-systems))
-                 for system = (asdf:find-system name nil)
-                 for directory = (and system (asdf:system-source-directory system))
-                 when directory collect (list :directory directory))
+           (append extra-directories
+                   (loop for name in (asdf:already-loaded-systems)
+                         for directory = (asdf:system-source-directory name)
+                         when directory collect directory))
            :test #'equal)))
-    (uiop:with-temporary-file (:pathname marker :prefix "rove-cold-load-")
-      (let ((cache (uiop:ensure-directory-pathname
-                    (make-pathname :type "fasls" :defaults marker))))
+    (uiop:with-temporary-file (:pathname marker :prefix "rove-fresh-sbcl-")
+      (let* ((cache (uiop:ensure-directory-pathname
+                     (make-pathname :type "fasls" :defaults marker)))
+             (registry `(:source-registry ,@(loop for directory in directories collect (list :directory directory))
+                         :ignore-inherited-configuration))
+             (translations `(:output-translations (t (,cache :**/ :*.*.*))
+                              :ignore-inherited-configuration)))
         (unwind-protect
              (uiop:run-program
-              (list (first sb-ext:*posix-argv*) "--noinform" "--non-interactive"
-                    "--no-sysinit" "--no-userinit"
-                    "--eval" "(require :asdf)"
-                    "--eval" (format nil "~S" `(asdf:initialize-source-registry
-                                                '(:source-registry ,@directories
-                                                  :ignore-inherited-configuration)))
-                    "--eval" (format nil "~S" `(asdf:initialize-output-translations
-                                                '(:output-translations
-                                                  (t ,cache) :ignore-inherited-configuration)))
-                    "--eval" "(unless (asdf:find-system \"dissect\" nil) (asdf:defsystem \"dissect\"))"
-                    "--eval" "(asdf:load-system \"rove\")"
-                    "--eval" "(assert (not (asdf:component-loaded-p \"dissect\")))")
-              :error-output *error-output*)
-          (uiop:delete-directory-tree cache :validate t :if-does-not-exist :ignore))))
-    t))
+              (append (list (first sb-ext:*posix-argv*) "--noinform" "--non-interactive"
+                            "--no-sysinit" "--no-userinit" "--eval" "(require :asdf)"
+                            "--eval" (format nil "(asdf:initialize-source-registry '~S)" registry)
+                            "--eval" (format nil "(asdf:initialize-output-translations '~S)" translations)
+                            "--eval" "(setf *compile-verbose* nil *load-verbose* nil)")
+                      (loop for form in before-load append (list "--eval" form))
+                      (list "--eval" "(asdf:load-system \"rove\")")
+                      (loop for form in after-load append (list "--eval" form)))
+              :output :string :error-output :string :ignore-error-status t)
+          (uiop:delete-directory-tree cache :validate t :if-does-not-exist :ignore))))))
 
 #+sbcl
 (deftest rove-loads-without-dissect
-  (ok (load-rove-in-fresh-sbcl)))
+  (let ((dissect (asdf:find-system "dissect" nil)))
+    (multiple-value-bind (output errors status)
+        (fresh-sbcl
+         :extra-directories (when dissect (list (asdf:system-source-directory dissect)))
+         :before-load (list "(unless (asdf:find-system \"dissect\" nil) (asdf:defsystem \"dissect\"))")
+         :after-load (list "(assert (not (asdf:component-loaded-p \"dissect\")))"))
+      (unless (zerop status) (format *error-output* "~A~%~A~%" output errors))
+      (ok (zerop status)))))
 
 (defun frame-position (name output)
   (cl-ppcre:scan (format nil "(?m)^ +[0-9]+: \\((?:[^(): ]+::)?~A " name) output))

@@ -15,6 +15,7 @@
 (defsystem "rove/tests"
   :class :package-inferred-system
   :depends-on ("rove"
+               "bordeaux-threads"
                "rove/tests/main"
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
@@ -31,6 +32,7 @@
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
                "rove/tests/drop-dissect"
+               "rove/tests/drop-bordeaux-threads"
                "rove/tests/stream-write-string"
                "rove/tests/model"
                "rove/tests/snapshot"

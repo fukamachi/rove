@@ -66,6 +66,11 @@
     (declare (ignore stats))
     (funcall function)))
 
+(defgeneric call-with-system-tests (stats function)
+  (:method (stats function)
+    (declare (ignore stats))
+    (funcall function)))
+
 (defun find-test-system (system)
   (call-with-report-phase *stats* :load (string-downcase system) nil
                           (lambda () (asdf:find-system system))))
@@ -99,22 +104,25 @@
          (call-with-report-phase *stats* :load system-name nil
                                  (lambda () (load-test-system system)))))
 
-      (system-tests-begin *stats* system)
-      (flet ((run-and-count-suite (suite)
-               (when (and warn-on-empty suite)
-                 (incf test-count (length (suite-tests suite))))
-               (run-suite-tests suite)))
-        (with-context (context :name system-name :kind :system)
-          (typecase system
-            (asdf:package-inferred-system
-             (dolist (package (inferred-system-packages system))
-               (run-and-count-suite (package-suite package))))
-            (otherwise
-             (dolist (suite (system-suites system))
-               (run-and-count-suite suite))))))
-      (when (and warn-on-empty (zerop test-count))
-        (warn 'no-tests-found :system-name system-name))
-      (system-tests-finish *stats* system))))
+      (call-with-system-tests
+       *stats*
+       (lambda ()
+         (system-tests-begin *stats* system)
+         (flet ((run-and-count-suite (suite)
+                  (when (and warn-on-empty suite)
+                    (incf test-count (length (suite-tests suite))))
+                  (run-suite-tests suite)))
+           (with-context (context :name system-name :kind :system)
+             (typecase system
+               (asdf:package-inferred-system
+                (dolist (package (inferred-system-packages system))
+                  (run-and-count-suite (package-suite package))))
+               (otherwise
+                (dolist (suite (system-suites system))
+                  (run-and-count-suite suite))))))
+         (when (and warn-on-empty (zerop test-count))
+           (warn 'no-tests-found :system-name system-name))
+         (system-tests-finish *stats* system))))))
 
 (defun call-with-suite (function)
   (require-snapshot-update-support (lisp-implementation-type))

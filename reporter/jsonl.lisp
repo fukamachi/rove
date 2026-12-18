@@ -264,6 +264,11 @@
                                      (file-error-pathname condition))))))))
         (t (funcall function))))
 
+(defmethod rove/reporter::reporter-worker-bindings ((reporter jsonl-reporter))
+  (when (rove/reporter/quiet::reporter-output reporter)
+    `((*standard-output* . ',*standard-output*)
+      (*error-output* . ',*error-output*))))
+
 (defmethod invoke-reporter :around ((reporter jsonl-reporter) function)
   (let ((invocation (rove/reporter::enclosing-run-invocation)))
     (call-next-method
@@ -271,24 +276,11 @@
      (lambda ()
        (let ((output (rove/reporter/quiet::reporter-output reporter)))
          (cond (output
-                (let* ((bt-worker-bindings nil)
-                       (bt2-worker-bindings nil)
-                       (worker-bindings
-                         `((*standard-output* . ',*standard-output*)
-                           (*error-output* . ',*error-output*)
-                           (bt:*default-special-bindings* . (funcall ',(lambda () bt-worker-bindings)))
-                           (bt2:*default-special-bindings* . (funcall ',(lambda () bt2-worker-bindings)))))
-                       (bt:*default-special-bindings*
-                         (setf bt-worker-bindings
-                               (append worker-bindings bt:*default-special-bindings*)))
-                       (bt2:*default-special-bindings*
-                         (setf bt2-worker-bindings
-                               (append worker-bindings bt2:*default-special-bindings*)))
-                       (rove/reporter/quiet::*log-copy-stream*
-                         (or rove/reporter/quiet::*log-copy-stream* *standard-output*))
-                       (*report-stream* (make-synonym-stream '*standard-output*))
-                       (*trace-output* *standard-output*)
-                       (ok nil))
+                (let ((rove/reporter/quiet::*log-copy-stream*
+                        (or rove/reporter/quiet::*log-copy-stream* *standard-output*))
+                      (*report-stream* (make-synonym-stream '*standard-output*))
+                      (*trace-output* *standard-output*)
+                      (ok nil))
                   (unwind-protect
                        (multiple-value-call
                            (lambda (&rest values)

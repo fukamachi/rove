@@ -18,6 +18,7 @@
                 #:passed-tests
                 #:failed-tests
                 #:pending-tests)
+  #-sbcl
   (:import-from #:bordeaux-threads)
   (:export #:reporter
            #:reporter-stream
@@ -161,14 +162,49 @@
   `(invoke-reporter (make-reporter ,reporter-style)
                     (lambda () ,@body)))
 
+(defvar *worker-bindings* nil)
+(defvar *bound-worker-defaults* nil)
+
+(defgeneric reporter-worker-bindings (reporter)
+  (:method (reporter)
+    (declare (ignore reporter))
+    nil))
+
+(defun worker-default-symbols ()
+  (loop for name in '("BORDEAUX-THREADS" "BORDEAUX-THREADS-2")
+        for package = (find-package name)
+        for symbol = (when package (find-symbol "*DEFAULT-SPECIAL-BINDINGS*" package))
+        when (and symbol (boundp symbol))
+          collect symbol))
+
+(defun call-with-worker-bindings (symbols function)
+  (let* ((*bound-worker-defaults* symbols)
+         (defaults nil)
+         (inherit-defaults
+           (loop for symbol in symbols
+                 collect (let ((symbol symbol))
+                           (cons symbol `(funcall ',(lambda () (cdr (assoc symbol defaults)))))))))
+    (setf defaults
+          (loop for symbol in symbols
+                collect (cons symbol (append *worker-bindings* inherit-defaults
+                                             (symbol-value symbol)))))
+    (progv symbols (mapcar #'cdr defaults)
+      (funcall function))))
+
+(defmethod rove/core/suite::call-with-system-tests ((reporter reporter) function)
+  (let ((symbols (worker-default-symbols)))
+    (if (equal symbols *bound-worker-defaults*)
+        (funcall function)
+        (call-with-worker-bindings symbols function))))
+
 (defgeneric invoke-reporter (reporter function))
+
 (defmethod invoke-reporter (reporter function)
   (let ((*report-invocation* (enclosing-run-invocation))
         (*stats* reporter)
-        (bt2:*default-special-bindings*
-          (append `((*stats* . ,*stats*))
-                  bt2:*default-special-bindings*)))
-    (multiple-value-prog1 (funcall function)
+        (*worker-bindings* (acons '*stats* `',reporter (reporter-worker-bindings reporter))))
+    (multiple-value-prog1
+        (call-with-worker-bindings (worker-default-symbols) function)
       (when *report-invocation*
         (push (summary-results reporter) (invocation-run-results *report-invocation*))))))
 
