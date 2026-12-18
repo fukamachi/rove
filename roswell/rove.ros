@@ -57,8 +57,7 @@ exec ros -Q -- $0 "$@"
                       missing (asdf::missing-required-by c)))
              (setf (gethash missing tries-so-far) t)
              (ql:quickload missing :silent t)
-             (go retry)))))
-    (every #'rove:passedp rove/core/suite:*last-suite-report*)))
+             (go retry)))))))
 
 (defmacro case-equal (keyform &body cases)
   (let ((g-keyform (gensym "KEYFORM")))
@@ -74,18 +73,29 @@ exec ros -Q -- $0 "$@"
                                    :test #'equal)
                              ,@body))))))
 
+(defun ensure-requested-reporter (style name)
+  (unless (or (member style '(:spec :quiet :dot :jsonl :none :auto))
+              (rove/reporter/registry:get-reporter style))
+    (handler-case
+        (rove/reporter::make-reporter style)
+      (error (condition)
+        (error "Cannot use reporter ~S: ~A" name condition)))))
+
 (defun parse-argv (argv)
-  (loop for option = (pop argv)
+  (loop with reporter-name
+        for option = (pop argv)
         while option
         do (case-equal option
              (("-r" "--reporter")
-              (setf rove:*default-reporter* (intern (string-upcase (pop argv)) :keyword)))
+              (setf reporter-name (or (pop argv)
+                                      (error "Missing reporter after ~A." option))))
              (("--update-snapshots")
               (setf rove:*update-snapshots* t))
              (("--disable-colors")
               (setf rove:*enable-colors* nil))
              (otherwise
-              (return (cons option argv))))))
+              (return (values (cons option argv) reporter-name))))
+        finally (return (values nil reporter-name))))
 
 (defun print-usage ()
   (format *error-output* "~&Usage: rove [option...] test-file
@@ -121,49 +131,90 @@ Options:
       #+ecl ext:interactive-interrupt ()
        (uiop:quit -1))))
 
+#+sbcl
+(defun report-coverage (file)
+  (when (coverage-enabled-p)
+    (let ((dir (merge-pathnames #P"report/"))
+          (excludes (mapcar (lambda (exclude)
+                              (uiop:ensure-directory-pathname
+                               (merge-pathnames exclude (uiop:pathname-directory-pathname file))))
+                            (uiop:symbol-call :split-sequence :split-sequence
+                                              #\: (or (uiop:getenv "COVERAGE_EXCLUDE") "")
+                                              :remove-empty-subseqs t))))
+      (format *error-output* "~&Coverage report: '~Acover-index.html'~%" dir)
+      (locally
+          (declare #+sbcl (sb-ext:muffle-conditions cl:warning))
+        (handler-bind ((cl:warning #'muffle-warning))
+          (sb-cover:report dir
+                           :if-matches
+                           (lambda (path)
+                             (not (some (lambda (exclude)
+                                          (pathname-in-directory-p path exclude))
+                                        excludes)))
+                           ;; ':if-matches' is added at SBCL 1.4.7
+                           ;; https://github.com/sbcl/sbcl/commit/528cea75cb8ed72ce12114895293c48d8ebd13ec#diff-ea7b835dc99bccca83bb6a7a32fa83be
+                           :allow-other-keys
+                           (not (uiop:version<= "1.4.7" (lisp-implementation-version)))))))))
+
+(defun run-file-status (file)
+  (let* ((load-stats (make-instance 'rove/reporter:reporter :stream (make-broadcast-stream)))
+         (invocation (make-instance 'rove/reporter::report-invocation :load-stats load-stats)))
+    (rove/reporter::call-with-report-invocation
+     invocation
+     (lambda ()
+       (multiple-value-bind (failure interrupted-reporter)
+           (block run
+             (handler-bind
+                 ((error (lambda (condition)
+                           (return-from run
+                             (values condition
+                                     (when (eq invocation (rove/reporter::enclosing-run-invocation))
+                                       rove/core/stats:*stats*))))))
+               (unwind-protect (run-file-tests file)
+                 #+sbcl (report-coverage file)))
+             (values nil nil))
+         (let ((results (append (rove/reporter::invocation-results invocation)
+                                (when (and (typep interrupted-reporter 'rove/reporter:reporter)
+                                           (not (eq interrupted-reporter load-stats)))
+                                  (rove/reporter::summary-results interrupted-reporter)))))
+           (when failure
+             (format *error-output* "~&Error: ~A~%" failure))
+           (cond ((some (lambda (result) (typep result 'rove:failed)) results) 1)
+                 ((or failure (null results)) 2)
+                 (t 0))))))))
+
+(defun invocation-status (argv)
+  (handler-case
+      (multiple-value-bind (targets reporter-name) (parse-argv argv)
+        (destructuring-bind (&optional target &rest extra) targets
+          (rove/core/snapshot:require-snapshot-update-support (lisp-implementation-type))
+          (unless target
+            (print-usage)
+            (return-from invocation-status 2))
+          (when extra
+            (error "Unexpected argument ~S. Supply one test file." (first extra)))
+          (let ((file (probe-file target)))
+            (unless file
+              (print-usage)
+              (error "~A not found." target))
+            (unless (member (pathname-type file) '("lisp" "asd") :test #'string=)
+              (error "Invalid file type."))
+            (let* ((style (when reporter-name
+                            (intern (string-upcase reporter-name) :keyword)))
+                   (rove:*default-reporter* (or style rove:*default-reporter*))
+                   (status (run-file-status file)))
+              (when (and style (/= status 2))
+                (ensure-requested-reporter style reporter-name))
+              status))))
+    (error (condition)
+      (format *error-output* "~&Error: ~A~%" condition)
+      2)))
+
 (defun main (&rest argv)
   (with-handle-interrupt
-    (let* ((rove:*update-snapshots* rove:*update-snapshots*)
-           (target-files (parse-argv argv))
-           (target (first target-files)))
-      (rove/core/snapshot:require-snapshot-update-support (lisp-implementation-type))
-      (unless target
-        (print-usage)
-        (uiop:quit -1))
-      (let ((file (probe-file target)))
-        (unless file
-          (format *error-output* "~&Error: ~A not found.~%" target)
-          (print-usage)
-          (uiop:quit -1))
-        (unless (member (pathname-type file) '("lisp" "asd")
-                        :test #'string=)
-          (format *error-output* "~&Error: Invalid file type.~%")
-          (uiop:quit -1))
+    (let ((rove:*update-snapshots* rove:*update-snapshots*)
+          (rove:*enable-colors* rove:*enable-colors*)
+          (rove:*last-suite-report* nil))
+      (uiop:quit (invocation-status argv)))))
 
-        (unwind-protect
-             (or (run-file-tests file)
-                 (uiop:quit -1))
-          #+sbcl
-          (when (coverage-enabled-p)
-            (let ((dir (merge-pathnames #P"report/"))
-                  (excludes (mapcar (lambda (exclude)
-                                      (uiop:ensure-directory-pathname
-                                       (merge-pathnames exclude (uiop:pathname-directory-pathname file))))
-                                    (uiop:symbol-call :split-sequence :split-sequence
-                                                      #\: (or (uiop:getenv "COVERAGE_EXCLUDE") "")
-                                                      :remove-empty-subseqs t))))
-              (format *error-output* "~&Coverage report: '~Acover-index.html'~%" dir)
-              (locally
-                  (declare #+sbcl (sb-ext:muffle-conditions cl:warning))
-                (handler-bind ((cl:warning #'muffle-warning))
-                  (sb-cover:report dir
-                                   :if-matches
-                                   (lambda (path)
-                                     (not (some (lambda (exclude)
-                                                  (pathname-in-directory-p path exclude))
-                                                excludes)))
-                                   ;; ':if-matches' is added at SBCL 1.4.7
-                                   ;; https://github.com/sbcl/sbcl/commit/528cea75cb8ed72ce12114895293c48d8ebd13ec#diff-ea7b835dc99bccca83bb6a7a32fa83be
-                                   :allow-other-keys
-                                   (not (uiop:version<= "1.4.7" (lisp-implementation-version)))))))))))))
 ;;; vim: set ft=lisp lisp:

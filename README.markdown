@@ -143,6 +143,10 @@ Optionally, install the binary with [Roswell](https://github.com/roswell/roswell
 $ ros install rove
 ```
 
+The Roswell command now uses the same exit codes as the SBCL CLI.
+It exits with `0` for passing tests, `1` if any test failure was reported (previously `255`),
+and `2` for no tests (previously `0`), a load error without a reported failure, or invalid arguments.
+
 ## API Reference
 
 `rove:test-duration` returns the test duration in milliseconds.

@@ -87,7 +87,7 @@
 
 #+(and sbcl unix)
 (defun check-roswell (definition style &rest arguments)
-  (apply #'check-sbcl style 255
+  (apply #'check-sbcl style 1
          (list "(defpackage :ros (:use :cl) (:export :ensure-asdf :getenv))"
                "(setf (fdefinition 'ros:ensure-asdf) (lambda () (require :asdf))
                       (fdefinition 'ros:getenv) (constantly nil))"

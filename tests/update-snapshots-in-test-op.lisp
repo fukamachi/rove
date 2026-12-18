@@ -135,12 +135,12 @@
            (block cli
              (setf (fdefinition 'uiop:quit)
                    (lambda (&optional status &rest options)
-                     (declare (ignore status options))
-                     (return-from cli nil)))
+                     (declare (ignore options))
+                     (return-from cli (and (eql 0 status) (fixture-passed-p)))))
              (rove/core/suite/file::call-with-fresh-asdf-cache
               (lambda ()
-                (and (funcall main "--update-snapshots" (namestring definition))
-                     (fixture-passed-p)))
+                (funcall main "--update-snapshots" (namestring definition))
+                nil)
               :override-forcing t))
         (setf (fdefinition 'uiop:quit) quit))))
 
