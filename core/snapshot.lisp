@@ -1,5 +1,6 @@
 (defpackage #:rove/core/snapshot
   (:use #:cl)
+  #-sbcl
   (:import-from #:bordeaux-threads)
   (:import-from #:rove/core/snapshot-source
                 #:compiled-snapshot-source
@@ -160,7 +161,8 @@
   source location package expected actual problem desc assertion predicate (index 1) passedp)
 
 (defstruct snapshot-run
-  (lock (bt2:make-lock :name "snapshot observations") :read-only t)
+  (lock (#+sbcl sb-thread:make-mutex #-sbcl bt2:make-lock :name "snapshot observations")
+        :read-only t)
   checks)
 
 (defun require-snapshot-update-support (implementation)
@@ -178,7 +180,7 @@
 (defun remember-snapshot (stats check assertion)
   (let ((run (stats-snapshot-run stats)))
     (setf (snapshot-check-assertion check) assertion)
-    (bt2:with-lock-held ((snapshot-run-lock run))
+    (#+sbcl sb-thread:with-mutex #-sbcl bt2:with-lock-held ((snapshot-run-lock run))
       (push check (snapshot-run-checks run)))))
 
 (defun same-snapshot-value-p (first second)

@@ -5,7 +5,6 @@
 (defpackage #:rove/core/snapshot-source
   (:use #:cl)
   (:import-from #:uiop)
-  (:import-from #:bordeaux-threads)
   (:import-from #:rove/core/suite/file
                 #:invalidate-snapshot-compile-outputs)
   (:export #:compiled-snapshot-source
@@ -23,7 +22,7 @@
 #+sbcl
 (progn
   (defvar *compiled-sources* (make-hash-table :weakness :key :synchronized t))
-  (defvar *rewrite-lock* (bt2:make-lock :name "snapshot source replacement"))
+  (defvar *rewrite-lock* (sb-thread:make-mutex :name "snapshot source replacement"))
 
   (defun source-bytes (file)
     (with-open-file (stream file :element-type '(unsigned-byte 8))
@@ -205,7 +204,7 @@
                               condition))))))
 
   (defun rewrite-snapshot-file (file requests ok matches)
-    (bt2:with-lock-held (*rewrite-lock*)
+    (sb-thread:with-mutex (*rewrite-lock*)
       (handler-case
           (let ((original (source-bytes file))
                 (date (file-write-date file))

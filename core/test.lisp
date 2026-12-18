@@ -20,6 +20,7 @@
                 #:stack)
   (:import-from #:rove/core/marks
                 #:normalize-marks)
+  #-sbcl
   (:import-from #:bordeaux-threads)
   (:export #:deftest
            #:testing
@@ -55,9 +56,10 @@
 (defun call-with-test-timeout (seconds thunk)
   (if seconds
       (handler-case
-          (bt2:with-timeout (seconds)
+          (#+sbcl sb-ext:with-timeout #-sbcl bt2:with-timeout
+              #+sbcl seconds #-sbcl (seconds)
             (funcall thunk))
-        (bt2:timeout ()
+        (#+sbcl sb-ext:timeout #-sbcl bt2:timeout ()
           (record *stats*
                   (make-instance 'failed-assertion
                                  :form `(timeout ,seconds)

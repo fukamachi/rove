@@ -58,6 +58,8 @@
   (assert (rove:run :rove/tests/current-behavior))
   (assert (rove:run :rove/tests/cheaper-ok))
   (assert (rove:run :rove/tests/drop-dissect))
+  #+sbcl
+  (assert (rove:run :rove/tests/drop-bordeaux-threads))
   (assert (rove:run :rove/tests/stream-write-string))
   (assert (rove:run :rove/tests/model))
   (assert (rove:run :rove/tests/marks))

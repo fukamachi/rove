@@ -1,9 +1,10 @@
 (defpackage #:rove/tests/quiet-reporter
   (:use #:cl #:rove)
+  (:import-from #:bordeaux-threads)
   (:import-from #:rove/core/stats #:*stats*))
 (in-package #:rove/tests/quiet-reporter)
 
-(defun call-with-fixture (body function &key (preload t))
+(defun call-with-fixture (body function &key (preload t) (depends-on '("rove")))
   (uiop:with-temporary-file (:pathname marker :prefix "rove-quiet-test-")
     (let* ((name (string-downcase (pathname-name marker)))
            (package-name (string-upcase name))
@@ -14,8 +15,8 @@
       (unwind-protect
            (progn
              (with-open-file (stream definition :direction :output)
-               (format stream "(asdf:defsystem ~S :depends-on (\"rove\") :components ((:file ~S)))~%"
-                       name name))
+               (format stream "(asdf:defsystem ~S :depends-on ~S :components ((:file ~S)))~%"
+                       name depends-on name))
              (with-open-file (stream source :direction :output)
                (format stream "(defpackage ~S (:use #:cl #:rove))~%(in-package ~S)~%"
                        package-name package-name)
