@@ -386,14 +386,6 @@ Evaluates before/after running a each test in the package.
   ...)
 ```
 
-Top-level `rove:run-test` and `rove:run-tests` use the suite that contains
-each deftest, including when its name is imported from another package. They
-run suite setup, teardown, and the same per-test hooks as `rove:run-suite`.
-`rove:run-tests` keeps the requested order and shares one setup and teardown
-across consecutive selected tests in the same suite. Filtered tests do not
-open a suite. Calls from inside a running deftest skip setup, teardown, and
-per-test hooks.
-
 ### run (package &key style env marks shard shards)
 
 ```common-lisp
