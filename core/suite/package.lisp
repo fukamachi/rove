@@ -55,6 +55,9 @@
            #:run-suite-tests
            #:run-selected-suite-tests
            #:call-with-around-hook
+           #:call-with-teardown
+           #:*teardown-error-stream-redirect*
+           #:teardown-error-stream
            #:find-test-suite
            #:call-with-suite-hooks
            #:call-with-suite-test-hooks
@@ -299,19 +302,44 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
       (:repeated (around-call-error scope name form "called run more than once"))
       (:finished (values-list results)))))
 
+(defvar *teardown-error-stream-redirect* nil)
+
+(defun teardown-error-stream (stream)
+  (if (eq stream (car *teardown-error-stream-redirect*))
+      (cdr *teardown-error-stream-redirect*)
+      stream))
+
+(defun report-teardown-error (condition)
+  (handler-case
+      (format (teardown-error-stream *error-output*) "~&Teardown error: ~A~%"
+              (handler-case (princ-to-string condition)
+                (error () (type-of condition))))
+    (error () nil)))
+
+(defun call-with-teardown (function teardown)
+  (let ((completed nil))
+    (unwind-protect
+         (multiple-value-prog1 (funcall function)
+           (setf completed t))
+      (if completed
+          (funcall teardown)
+          (handler-case (funcall teardown)
+            (error (condition) (report-teardown-error condition)))))))
+
 (defun call-with-suite-hooks (suite function &key (run-around-p t))
   (let ((*package* (suite-package suite))
         (name (suite-name suite)))
     (call-with-around-hook
      :package (package-name *package*) :suite-around (and run-around-p (suite-around-function suite))
      (lambda ()
-       (unwind-protect
-            (progn
-              (when (suite-setup suite)
-                (call-with-report-phase *stats* :setup name nil (suite-setup suite)))
-              (funcall function))
-         (when (suite-teardown suite)
-           (call-with-report-phase *stats* :teardown name nil (suite-teardown suite))))))))
+       (call-with-teardown
+        (lambda ()
+          (when (suite-setup suite)
+            (call-with-report-phase *stats* :setup name nil (suite-setup suite)))
+          (funcall function))
+        (lambda ()
+          (when (suite-teardown suite)
+            (call-with-report-phase *stats* :teardown name nil (suite-teardown suite)))))))))
 
 (defun call-with-suite-test-hooks (suite function)
   (let ((*test-filter* nil)

@@ -12,8 +12,13 @@
 (defvar *fail-setup* nil)
 (defvar *fail-package-setup* nil)
 (defvar *nested* nil)
+(defvar *fail-teardown* nil)
+(defvar *exit-test* nil)
 
-(define-condition fixture-error (error) ())
+(define-condition fixture-error (error) ()
+  (:report (lambda (condition stream)
+             (declare (ignore condition))
+             (write-string "Fixture setup failed" stream))))
 
 (defun around-body (run)
   (ecase *around-mode*
@@ -25,6 +30,13 @@
 (defun setup-body ()
   (record-event :system-setup)
   (when *fail-setup* (error 'fixture-error)))
+
+(defun teardown-body (scope)
+  (when (eq scope :system)
+    (record-event :system-teardown))
+  (when (eq *fail-teardown* scope)
+    (record-event :failing-teardown)
+    (error "Fixture ~A teardown failed" scope)))
 
 (defun record-event (name)
   (push (list name *binding*) *events*))
@@ -43,7 +55,7 @@
                               (rove/tests/system-hooks::record-event :leave)))"
                      binding))
   (hook-form stream "SYSTEM-SETUP" system "(rove/tests/system-hooks::setup-body)")
-  (hook-form stream "SYSTEM-TEARDOWN" system "(rove/tests/system-hooks::record-event :system-teardown)"))
+  (hook-form stream "SYSTEM-TEARDOWN" system "(rove/tests/system-hooks::teardown-body :system)"))
 
 (defun write-test-package (stream package test &optional hook-package)
   (format stream "(defpackage ~S (:use #:cl #:rove)~@[ (:import-from ~S)~])~%(in-package ~S)~%"
@@ -52,9 +64,15 @@
                    (rove/tests/system-hooks::record-event :setup)
                    (when rove/tests/system-hooks::*fail-package-setup*
                      (error 'rove/tests/system-hooks::fixture-error)))" stream)
+  (write-string "
+                 (teardown
+                   (when rove/tests/system-hooks::*fail-teardown*
+                     (rove/tests/system-hooks::teardown-body :package)))" stream)
   (format stream "~%(deftest ~A (rove/tests/system-hooks::record-event ~S)" (symbol-name test) test)
   (when (eq test :sample)
     (write-string "
+                   (when rove/tests/system-hooks::*exit-test*
+                     (throw 'rove/tests/system-hooks::fixture-exit :from-test))
                    (when rove/tests/system-hooks::*nested*
                      (run-test 'nested :style :none)
                      (run-tests '(nested) :style :none)) (ok t))
@@ -183,6 +201,46 @@
 (defun run-error (function)
   (handler-case (progn (funcall function) nil)
     (error (condition) condition)))
+
+(deftest teardown-errors
+  (call-with-hook-project
+   t
+   (lambda (system first second root delegated)
+     (declare (ignore first second delegated))
+     (uiop:with-current-directory (root)
+       (dolist (*fail-teardown* '(:system :package))
+         (let ((message (format nil "Fixture ~A teardown failed" *fail-teardown*)))
+           (dolist (setup-fails '(nil t))
+             (let ((*fail-setup* (and setup-fails (eq *fail-teardown* :system)))
+                   (*fail-package-setup* (and setup-fails (eq *fail-teardown* :package)))
+                   (rove/core/suite:*rove-error-output* nil)
+                   (*error-output* (make-string-output-stream))
+                   (*events* nil))
+               (let ((condition (run-error (lambda () (run system :style :none)))))
+                 (ok (if setup-fails
+                         (typep condition 'fixture-error)
+                         (string= message (princ-to-string condition)))))
+               (ok (= 1 (count :failing-teardown *events* :key #'first)))
+               (ok (eq setup-fails
+                       (not (null (search message (get-output-stream-string *error-output*))))))
+               (setf *events* nil)
+               (multiple-value-bind (status errors) (cli-status system)
+                 (ok (= 2 status))
+                 (let ((error-record (find-if (lambda (line) (uiop:string-prefix-p "ERROR " line))
+                                              (uiop:split-string errors :separator '(#\Newline)))))
+                   (ok (and error-record
+                            (search (if setup-fails "Fixture setup failed" message) error-record))))
+                 (ok (search message errors))
+                 (ok (= 1 (count :failing-teardown *events* :key #'first))))))
+           (let ((*exit-test* t)
+                 (rove/core/suite:*rove-error-output* nil)
+                 (*error-output* (make-string-output-stream))
+                 (*events* nil))
+             (ok (eq :from-test
+                     (catch 'fixture-exit
+                       (run-error (lambda () (run system :style :none))))))
+             (ok (= 1 (count :failing-teardown *events* :key #'first)))
+             (ok (search message (get-output-stream-string *error-output*))))))))))
 
 (deftest system-around-errors-and-cleanup
   (call-with-hook-project

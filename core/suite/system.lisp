@@ -9,7 +9,8 @@
                 #:run-suite-tests
                 #:run-selected-suite-tests
                 #:selected-suite-tests
-                #:call-with-around-hook)
+                #:call-with-around-hook
+                #:call-with-teardown)
   (:import-from #:rove/core/stats
                 #:*stats*
                 #:call-with-report-phase)
@@ -85,13 +86,14 @@
         (call-with-around-hook
          :system name :system-around (system-hooks-around hooks)
          (lambda ()
-           (unwind-protect
-                (progn
-                  (when (system-hooks-setup hooks)
-                    (call-with-report-phase *stats* :setup name nil (system-hooks-setup hooks)))
-                  (funcall function))
-             (when (system-hooks-teardown hooks)
-               (call-with-report-phase *stats* :teardown name nil (system-hooks-teardown hooks))))))
+           (call-with-teardown
+            (lambda ()
+              (when (system-hooks-setup hooks)
+                (call-with-report-phase *stats* :setup name nil (system-hooks-setup hooks)))
+              (funcall function))
+            (lambda ()
+              (when (system-hooks-teardown hooks)
+                (call-with-report-phase *stats* :teardown name nil (system-hooks-teardown hooks)))))))
         (funcall function))))
 
 (defun map-system-groups (function items system-key &optional selected-p)

@@ -3,6 +3,9 @@
   (:import-from #:rove/core/result)
   (:import-from #:rove/core/stats)
   (:import-from #:rove/core/suite)
+  (:import-from #:rove/core/suite/package
+                #:*teardown-error-stream-redirect*
+                #:teardown-error-stream)
   (:import-from #:rove/reporter #:reporter #:reporter-stream #:invoke-reporter)
   (:import-from #:rove/core/test)
   (:import-from #:rove/utils/reporter #:package-qualified-name)
@@ -92,6 +95,8 @@
                     (let* ((destination (if *log-copy-stream*
                                             (make-broadcast-stream log *log-copy-stream*)
                                             log))
+                           (*teardown-error-stream-redirect*
+                             (cons destination (teardown-error-stream errors)))
                            (*standard-output* destination)
                            (*error-output* destination)
                            (rove/core/suite:*rove-standard-output* destination)
