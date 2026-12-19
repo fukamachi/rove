@@ -27,6 +27,10 @@
            #:failing
            #:setup
            #:teardown
+           #:suite-around
+           #:each-around
+           #:each-setup
+           #:each-teardown
            #:defhook
            #:*default-test-compilation-time*
            #:*default-test-timeout*))
@@ -150,6 +154,30 @@
 (defmacro teardown (&body body)
   `(progn
      (setf (suite-teardown (package-suite *package*))
+           (lambda () ,@body))
+     (values)))
+
+(defmacro suite-around ((run) &body body)
+  `(progn
+     (setf (suite-around-function (package-suite *package*))
+           (lambda (,run) ,@body))
+     (values)))
+
+(defmacro each-around ((run) &body body)
+  `(progn
+     (setf (suite-each-around-function (package-suite *package*))
+           (lambda (,run) ,@body))
+     (values)))
+
+(defmacro each-setup (&body body)
+  `(progn
+     (setf (suite-each-setup (package-suite *package*))
+           (lambda () ,@body))
+     (values)))
+
+(defmacro each-teardown (&body body)
+  `(progn
+     (setf (suite-each-teardown (package-suite *package*))
            (lambda () ,@body))
      (values)))
 
