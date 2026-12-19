@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+script=$0
+while [ -L "$script" ]; do
+  directory=$(cd "$(dirname "$script")" && pwd -P)
+  script=$(readlink "$script")
+  case "$script" in
+    /*) ;;
+    *) script=$directory/$script ;;
+  esac
+done
+directory=$(cd "$(dirname "$script")/.." && pwd -P)
+exec "$directory/scripts/run.sh" "$@"

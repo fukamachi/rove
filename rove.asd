@@ -7,6 +7,11 @@
   :description "Yet another testing framework intended to be a successor of Prove"
   :in-order-to ((test-op (test-op "rove/tests"))))
 
+(defsystem "rove/misc/stream"
+  :depends-on #-sbcl ("trivial-gray-streams") #+sbcl ()
+  :components
+  ((:file "misc/stream")))
+
 (defsystem "rove/cli"
   :depends-on ("rove")
   :components
@@ -17,6 +22,7 @@
   :depends-on ("rove"
                "bordeaux-threads"
                "cl-ppcre"
+               "trivial-gray-streams"
                "rove/tests/main"
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
@@ -35,6 +41,7 @@
                "rove/tests/github-annotations"
                "rove/tests/agent-default-reporter"
                "rove/tests/rove-ros-exit-codes"
+               "rove/tests/rove-command"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
                "rove/tests/drop-cl-ppcre"

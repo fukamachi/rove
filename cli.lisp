@@ -3,6 +3,7 @@
   (:import-from #:rove)
   (:import-from #:rove/core/suite/package)
   (:import-from #:rove/core/suite)
+  (:import-from #:rove/core/snapshot)
   (:import-from #:rove/core/stats)
   (:import-from #:rove/core/marks)
   (:import-from #:rove/reporter)
@@ -104,6 +105,8 @@
                                 (error "Unknown reporter ~S." value))))
                      ((string= argument "--disable-colors")
                       (setf colors nil))
+                     ((string= argument "--update-snapshots")
+                      (setf rove:*update-snapshots* t))
                      ((string= argument "--list")
                       (setf (cli-options-list-tests options) t))
                      ((string= argument "--randomize")
@@ -124,10 +127,6 @@
                                        "Missing test target. Supply a system, package, package::name, .asd file, or .lisp file.")))
     (values target colors options parse-error)))
 
-(defun load-system (name)
-  #+quicklisp (ql:quickload name :verbose t :prompt nil)
-  #-quicklisp (asdf:load-system name))
-
 (defun failed-result-p (result)
   (typep result 'rove:failed))
 
@@ -136,7 +135,7 @@
     (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :load name path
                                             (lambda () (asdf:load-asd path)))
     (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :load name nil
-                                            (lambda () (load-system name)))
+                                            (lambda () (rove/core/suite::load-system name :verbose t :prompt nil)))
     (let ((system (asdf:find-system name)))
       (rove/core/run::test-system name)
       (unless (gethash (asdf:component-name system) rove/core/suite::*started-systems*)
@@ -245,6 +244,7 @@
            (rove/core/suite:call-with-run-bail
             (cli-options-bail options)
             (lambda ()
+              (rove/core/snapshot:require-snapshot-update-support (lisp-implementation-type))
               (rove/core/suite:call-with-run-seed
                (cli-options-seed options)
                (lambda ()
@@ -305,6 +305,7 @@
         (plain-list-p nil)
         (rove:*default-reporter* (rove::resolve-default-reporter))
         (rove:*last-suite-report* nil)
+        (rove:*update-snapshots* rove:*update-snapshots*)
         (rove:*report-stream* (make-synonym-stream '*standard-output*))
         (rove/core/suite::*started-systems* (make-hash-table :test 'equal))
         (rove/core/suite::*verbose-system-load* t))
