@@ -36,6 +36,8 @@
   (:import-from #:rove/reporter/dot)
   (:import-from #:rove/reporter/quiet)
   (:import-from #:rove/reporter/jsonl)
+  (:import-from #:rove/reporter/junit
+                #:write-junit-file)
   (:import-from #:rove/ci/github-annotations
                 #:call-with-annotation-output
                 #:emit-annotations)
@@ -85,7 +87,7 @@
 (defgeneric run-test (test-name &key style)
   (:documentation "Run a single test function."))
 
-(defgeneric run (target &key style env marks shard shards bail seed rerun failed-file durations list)
+(defgeneric run (target &key style env marks shard shards bail seed rerun failed-file durations list junit-file)
   (:documentation "Run a test system, returning success and the test results.
 BAIL is a positive failed-deftest limit or NIL. When the limit prevents
 another deftest from running, the third value is a plist with :STOPPED-AFTER
@@ -93,7 +95,9 @@ set to the limit.
 SEED is a non-negative integer to replay an order, T to choose a seed, or
 NIL for the default order.
 The seed shuffles suites and the selected deftests in each suite. For a
-randomized run, the third value includes :SEED set to the seed used."))
+randomized run, the third value includes :SEED set to the seed used.
+JUNIT-FILE, when given, is a pathname that also receives the results as
+JUnit XML, whatever STYLE prints."))
 
 (defun ensure-test (test-name)
   (let ((test (get-test test-name)))
@@ -134,13 +138,14 @@ randomized run, the third value includes :SEED set to the seed used."))
       (run-suite-tests suite))))
 
 (defmethod run (target &key (style nil style-supplied-p) (env *default-env*)
-                            marks shard shards bail seed rerun failed-file durations list)
+                            marks shard shards bail seed rerun failed-file durations list junit-file)
   (check-type seed (or null (eql t) (integer 0)))
   (check-type bail (or null (integer 1)))
   (check-type rerun (or null string pathname))
   (check-type failed-file (or null string pathname))
   (check-type durations (or null (integer 0)))
   (check-type list boolean)
+  (check-type junit-file (or null string pathname))
   (check-shard shard shards)
   (let* ((selecting (or rerun list))
          (marks (and marks (normalize-mark-expr marks)))
@@ -168,6 +173,8 @@ randomized run, the third value includes :SEED set to the seed used."))
                                (begin-snapshot-run *stats*)
                                (run-system-tests target (not allow-empty-p)))
                            (emit-annotations output results)
+                           (when junit-file
+                             (write-junit-file junit-file results))
                            (values passed results))))))))))
             :rerun rerun :list-tests list :durations durations
             :marks (when selecting marks) :shard shard :shards (when selecting shards))))
@@ -177,8 +184,8 @@ randomized run, the third value includes :SEED set to the seed used."))
           (values (and passed (not (getf info :unknown-rerun-name))) results info)
           (values passed results)))))
 
-(defun run* (target-pattern &rest args &key style env marks shard shards bail seed rerun failed-file durations list)
-  (declare (ignore style env marks shard shards bail seed rerun failed-file durations list))
+(defun run* (target-pattern &rest args &key style env marks shard shards bail seed rerun failed-file durations list junit-file)
+  (declare (ignore style env marks shard shards bail seed rerun failed-file durations list junit-file))
   (let ((target-pattern (etypecase target-pattern
                           (string target-pattern)
                           (symbol (let ((*print-case* :downcase))

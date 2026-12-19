@@ -223,6 +223,8 @@ $ ros install rove
 ;-> × 0) Expect (= A 0) to be true.
 ```
 
+Failed `ok` assertions on a two-argument `equal` / `equalp` / `string=` / `string-equal` / `eql` / `=` also print the first argument as `left:` and the second as `right:` (multi-line strings as a line diff, `--- left` / `+++ right`, changed lines with 3 lines of context; when too many lines differ, more than `rove/core/diff:*diff-max-cells*` LCS cells, a one-line note instead). Values are printed with `*print-length*` / `*print-level*` limited to `rove/core/diff:*diff-print-length*` / `*diff-print-level*` unless you bind them yourself.
+
 ### ng (form &optional description)
 
 ```common-lisp
@@ -367,7 +369,7 @@ Evaluates before/after running a each test in the package.
   ...)
 ```
 
-### run (package &key style env marks shard shards)
+### run (package &key style env marks shard shards junit-file)
 
 ```common-lisp
 (run :myapp/tests)                              ; Uses the configured or detected reporter.
@@ -376,10 +378,16 @@ Evaluates before/after running a each test in the package.
 (run :myapp/tests :style :quiet)                ; Failure lines and a final total.
 (run :myapp/tests :style :jsonl)                ; JSON Lines for programs.
 (run :myapp/tests :style :none)                 ; Minimal test output with filenames only.
+(run :myapp/tests :style :junit)                ; JUnit XML on standard output.
+(run :myapp/tests :junit-file #p"report.xml")   ; The usual output, plus a JUnit XML file.
 (run :myapp/tests :marks '(not :slow))
 (run :myapp/tests :shard 0 :shards 4)
 (run :myapp/tests :env '(("APP_ENV" . "test")))
 ```
+
+`:junit-file` writes a JUnit XML report (one `<testsuite>` per package, one `<testcase>` per `deftest`, nested `testing` blocks folded into their test) in addition to whatever `:style` prints; `:style :junit` prints that XML instead.
+
+With `:style :junit`, `diag` messages go into the XML as `<system-out>` of their test case. What the test code itself writes to `*standard-output*` is not captured and ends up mixed with the XML, so use `:junit-file` when a clean file is needed.
 
 `:quiet` prints one `ERROR` line per failure and ends with a `TOTAL` line.
 The `log:` path on that line contains standard output and standard error from the tests.
