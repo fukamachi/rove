@@ -205,7 +205,7 @@
                    results))
           ((and condition (not failed))
            (values 2 condition results))
-          ((and (null results) (not failed) (not allow-empty-p))
+          ((rove/core/run::no-run-results-p results failed allow-empty-p)
            (values 2 (make-condition 'simple-error
                                      :format-control (if filtered-p
                                                          "No tests match the selection for ~S."
@@ -217,14 +217,6 @@
                        (typep invocation 'rove/reporter/jsonl::jsonl-invocation))
              (rove/reporter::finish-report-invocation invocation results))
            (values (if failed 1 0) condition results)))))
-
-(defun matches-selection-p (name options)
-  (let ((marks (cli-options-marks options))
-        (shards (cli-options-shards options)))
-    (and (or (null marks)
-             (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))
-         (or (null shards)
-             (rove/core/suite/package::test-in-shard-p name (cli-options-shard options) shards)))))
 
 (defun test-label (name)
   (cons (string-downcase (package-name (or (symbol-package name) *package*)))
@@ -245,111 +237,37 @@
     (seconds (format stream "~&DURATION ~A ~,3Fs~%" (qualified-label label) seconds))
     (t (write-line (qualified-label label) stream))))
 
-(defun emit-durations (invocation stream durations limit)
-  (when durations
-    (let ((entries (loop for entry being the hash-value of durations collect entry)))
-      (setf entries (sort entries #'string< :key (lambda (entry) (qualified-label (cdr entry)))))
-      (loop for (duration . label) in (stable-sort entries (lambda (left right) (< right left)) :key #'car)
-            repeat limit
-            do (emit-test-record invocation stream label "duration" (/ duration 1000))))))
-
-(defparameter *rerun-all-line* (format nil "~Cfailure outside a deftest or incomplete run" #\Tab))
-
-(defun read-rerun-file (path)
-  (when path
-    (unless (uiop:file-exists-p path)
-      (error "Rerun file ~S does not exist." (namestring path)))
-    (let ((names (make-hash-table :test 'equal)))
-      (dolist (line (uiop:read-file-lines path :external-format :utf-8) names)
-        (when (string= line *rerun-all-line*)
-          (return-from read-rerun-file nil))
-        (setf (gethash line names) nil)))))
-
-(defun unknown-rerun-name (names)
-  (when names
-    (loop for name being the hash-key of names using (hash-value seen)
-          unless seen return name)))
-
-(defun rerun-selected-p (name names)
-  (or (null names)
-      (let ((label (rove/reporter/quiet::qualified-name name)))
-        (when (nth-value 1 (gethash label names))
-          (setf (gethash label names) t)))))
-
-(defun write-failed-file (path status condition results incomplete-p)
-  (when path
-    (let ((names (make-hash-table :test 'equal))
-          (rerun-all-p (or condition (= status 2) incomplete-p)))
-      (labels ((collect-failure (result)
-                 (when (failed-result-p result)
-                   (let ((definition (and (typep result 'rove/core/result:test)
-                                          (rove:test-definition result))))
-                     (cond (definition
-                            (setf (gethash (rove/reporter/quiet::qualified-name
-                                            (rove:definition-name definition))
-                                           names)
-                                  t))
-                           ((and (typep result 'rove/core/result:test)
-                                 (rove:failed-tests result))
-                            (mapc #'collect-failure (rove:failed-tests result)))
-                           (t (setf rerun-all-p t)))))))
-        (mapc #'collect-failure results))
-      (with-open-file (stream path :direction :output :if-exists :supersede
-                                   :external-format :utf-8)
-        (when (or rerun-all-p (and (= status 1) (zerop (hash-table-count names))))
-          (write-line *rerun-all-line* stream))
-        (dolist (name (sort (loop for name being the hash-key of names collect name) #'string<))
-          (write-line name stream))))))
+(defun emit-durations (invocation stream durations)
+  (dolist (entry durations)
+    (emit-test-record invocation stream (car entry) "duration" (cdr entry))))
 
 (defun run-selected-target (target invocation options stream)
-  (let* ((rerun-names (read-rerun-file (cli-options-rerun options)))
-         (list-tests (cli-options-list-tests options))
-         (limit (cli-options-durations options))
-         (durations (when (and (not list-tests) limit (plusp limit))
-                      (make-hash-table :test 'eq)))
-         (listed (when list-tests (make-hash-table :test 'eq)))
-         (filtered-p nil)
-         (rove/core/suite/package::*test-filter*
-           (when (or list-tests rerun-names (cli-options-marks options) (cli-options-shards options))
-             (lambda (name)
-               (cond ((not (and (rerun-selected-p name rerun-names)
-                                (matches-selection-p name options)))
-                      (setf filtered-p t) nil)
-                     (listed (setf (gethash name listed) (test-label name)) nil)
-                     (t t)))))
-         (rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*))
-         (rove/core/stats::*deftest-finished-hook*
-           (when durations
-             (lambda (test)
-               (let* ((name (rove:definition-name (rove:test-definition test)))
-                      (duration (rove:test-duration test))
-                      (previous (gethash name durations)))
-                 (when (or (null previous) (< (car previous) duration))
-                   (setf (gethash name durations) (cons duration (test-label name)))))))))
-    (multiple-value-bind (condition interrupted-reporter run-info)
-        (rove/core/suite:call-with-run-bail
-         (cli-options-bail options)
-         (lambda ()
-           (rove/core/suite:call-with-run-seed
-            (cli-options-seed options)
-            (lambda () (run-target-catching-error target invocation)))))
-      (let ((stop-count (getf run-info :stopped-after)))
-        (handler-case
+  (let ((rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*)))
+    (multiple-value-bind (condition interrupted-reporter info)
+        (rove/core/run::call-with-run-options
+         (lambda (allow-empty-p)
+           (declare (ignore allow-empty-p))
+           (rove/core/suite:call-with-run-bail
+            (cli-options-bail options)
+            (lambda ()
+              (rove/core/suite:call-with-run-seed
+               (cli-options-seed options)
+               (lambda () (run-target-catching-error target invocation))))))
+         :rerun (cli-options-rerun options) :list-tests (cli-options-list-tests options)
+         :durations (cli-options-durations options) :marks (cli-options-marks options)
+         :shard (cli-options-shard options) :shards (cli-options-shards options)
+         :label #'test-label :label-key #'qualified-label)
+      (handler-case
+          (progn
+            (dolist (label (getf info :tests))
+              (emit-test-record invocation stream label "test"))
+            (emit-durations invocation stream (getf info :durations))
             (multiple-value-bind (status condition results)
-                (progn
-                  (when listed
-                    (let ((labels (loop for label being the hash-value of listed collect label)))
-                      (dolist (label (sort labels #'string< :key #'qualified-label))
-                        (emit-test-record invocation stream label "test"))))
-                  (emit-durations invocation stream durations limit)
-                  (finish-invocation target invocation condition interrupted-reporter
-                                     options
-                                     (or list-tests (and rerun-names (zerop (hash-table-count rerun-names))))
-                                     filtered-p
-                                     (unknown-rerun-name rerun-names)
-                                     stop-count))
-              (values status condition results run-info))
-          (error (condition) (values 2 condition nil run-info)))))))
+                (finish-invocation target invocation condition interrupted-reporter options
+                                   (getf info :allow-empty-p) (getf info :filtered-p)
+                                   (getf info :unknown-rerun-name) (getf info :stopped-after))
+              (values status condition results info)))
+        (error (condition) (values 2 condition nil info))))))
 
 (defun run-invocation (target invocation parse-error options stream)
   (rove/reporter::call-with-report-invocation
@@ -364,7 +282,7 @@
                         (run-selected-target target invocation options stream)
                       (error (condition) (values 2 condition)))))
          (handler-case
-             (write-failed-file (cli-options-failed-file options) status condition results
+             (rove/core/run::write-failed-file (cli-options-failed-file options) status condition results
                                 (or (getf run-info :stopped-after) (cli-options-list-tests options)))
            (error (write-error)
              (setf status 2 condition write-error)))
@@ -399,7 +317,7 @@
             (multiple-value-bind (target rove:*enable-colors* options parse-error)
                 (parse-arguments arguments)
               (when (and parse-error (not (eq rove:*default-reporter* :jsonl)))
-                (write-failed-file (cli-options-failed-file options) 2 parse-error nil nil)
+                (rove/core/run::write-failed-file (cli-options-failed-file options) 2 parse-error nil nil)
                 (error parse-error))
               (setf plain-list-p (and options (cli-options-list-tests options)
                                       (not (eq rove:*default-reporter* :jsonl))))

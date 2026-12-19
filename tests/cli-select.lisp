@@ -173,14 +173,15 @@
     (setf (gethash :first durations) '(1000 "fixture" . "first")
           (gethash :second durations) '(2000 "fixture" . "second")
           (gethash :third durations) '(3000 "fixture" . "third"))
-    (ok (equal (format nil "DURATION fixture::third 3.000s~%DURATION fixture::second 2.000s~%")
+    (let ((ordered (rove/core/run::ordered-durations durations 2 #'rove/cli::qualified-label)))
+      (ok (equal (format nil "DURATION fixture::third 3.000s~%DURATION fixture::second 2.000s~%")
+                 (with-output-to-string (stream)
+                   (rove/cli::emit-durations nil stream ordered))))
+      (let ((records
+              (read-json-output
                (with-output-to-string (stream)
-                 (rove/cli::emit-durations nil stream durations 2))))
-    (let ((records
-            (read-json-output
-             (with-output-to-string (stream)
-               (rove/cli::emit-durations (rove/reporter/jsonl::make-jsonl-invocation stream)
-                                         stream durations 2)))))
-      (ok (equal '("duration" "duration") (record-types records)))
-      (ok (equal '("third" "second") (mapcar (lambda (record) (field record "test")) records)))
-      (ok (equal '(3 2) (mapcar (lambda (record) (field record "seconds")) records))))))
+                 (rove/cli::emit-durations (rove/reporter/jsonl::make-jsonl-invocation stream)
+                                           stream ordered)))))
+        (ok (equal '("duration" "duration") (record-types records)))
+        (ok (equal '("third" "second") (mapcar (lambda (record) (field record "test")) records)))
+        (ok (equal '(3 2) (mapcar (lambda (record) (field record "seconds")) records)))))))

@@ -177,7 +177,7 @@
                                          info))
           (values passed results)))))
 
-(defun run-system-tests (system-designators)
+(defun run-system-tests (system-designators &optional (warn-on-empty-p t))
   (let ((*snapshot-compile-outputs* (when *update-snapshots*
                                       (make-hash-table :test 'equal)))
         (system-designators (if (listp system-designators)
@@ -186,7 +186,7 @@
     (call-with-suite
      (lambda ()
        (dolist (system system-designators)
-         (let ((*warn-on-empty-system* t))
+         (let ((*warn-on-empty-system* warn-on-empty-p))
            (run-system system)))))))
 
 (defun run-test-functions (test-functions)

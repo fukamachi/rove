@@ -6,6 +6,7 @@
   (:use-reexport #:rove/core/suite)
   (:use-reexport #:rove/core/result)
   (:use-reexport #:rove/reporter)
+  (:import-from #:rove/core/run)
   (:import-from #:rove/core/suite
                 #:call-with-run-bail
                 #:call-with-run-seed
@@ -83,7 +84,7 @@
 (defgeneric run-test (test-name &key style)
   (:documentation "Run a single test function."))
 
-(defgeneric run (target &key style env marks shard shards bail seed)
+(defgeneric run (target &key style env marks shard shards bail seed rerun failed-file durations list)
   (:documentation "Run a test system, returning success and the test results.
 BAIL is a positive failed-deftest limit or NIL. When the limit prevents
 another deftest from running, the third value is a plist with :STOPPED-AFTER
@@ -130,28 +131,48 @@ randomized run, the third value includes :SEED set to the seed used."))
       (run-suite-tests suite))))
 
 (defmethod run (target &key (style nil style-supplied-p) (env *default-env*)
-                            marks shard shards bail seed)
+                            marks shard shards bail seed rerun failed-file durations list)
   (check-type seed (or null (eql t) (integer 0)))
   (check-type bail (or null (integer 1)))
+  (check-type rerun (or null string pathname))
+  (check-type failed-file (or null string pathname))
+  (check-type durations (or null (integer 0)))
+  (check-type list boolean)
   (check-shard shard shards)
-  (let ((*mark-expr* (and marks (normalize-mark-expr marks)))
-        (*shard* shard)
-        (*shard-count* shards))
-    (call-with-run-bail
-     bail
-     (lambda ()
-       (call-with-run-seed
-        seed
-        (lambda ()
-          (with-local-envs env
-            (call-with-annotation-output
-             (lambda (output)
-               (multiple-value-bind (passed results)
-                   (with-reporter (if style-supplied-p style (resolve-default-reporter))
-                     (begin-snapshot-run *stats*)
-                     (run-system-tests target))
-                 (emit-annotations output results)
-                 (values passed results)))))))))))
+  (let* ((selecting (or rerun list))
+         (marks (and marks (normalize-mark-expr marks)))
+         (*mark-expr* (unless selecting marks))
+         (*shard* (unless selecting shard))
+         (*shard-count* (unless selecting shards)))
+    (multiple-value-bind (passed results info)
+        (rove/core/run::call-with-failed-file
+         failed-file list
+         (lambda (remember-reporter)
+           (rove/core/run::call-with-run-options
+            (lambda (allow-empty-p)
+              (call-with-run-bail
+               bail
+               (lambda ()
+                 (call-with-run-seed
+                  seed
+                  (lambda ()
+                    (with-local-envs env
+                      (call-with-annotation-output
+                       (lambda (output)
+                         (multiple-value-bind (passed results)
+                             (with-reporter (if style-supplied-p style (resolve-default-reporter))
+                               (funcall remember-reporter *stats*)
+                               (begin-snapshot-run *stats*)
+                               (run-system-tests target (not allow-empty-p)))
+                           (emit-annotations output results)
+                           (values passed results))))))))))
+            :rerun rerun :list-tests list :durations durations
+            :marks (when selecting marks) :shard shard :shards (when selecting shards))))
+      (remf info :filtered-p)
+      (remf info :allow-empty-p)
+      (if info
+          (values (and passed (not (getf info :unknown-rerun-name))) results info)
+          (values passed results)))))
 
 (defun compile-wild-card (pattern)
   (check-type pattern string)
@@ -187,8 +208,8 @@ randomized run, the third value includes :SEED set to the seed used."))
                         value-index (incf star-end)))
                  (t (return nil)))))))
 
-(defun run* (target-pattern &rest args &key style env marks shard shards bail seed)
-  (declare (ignore style env marks shard shards bail seed))
+(defun run* (target-pattern &rest args &key style env marks shard shards bail seed rerun failed-file durations list)
+  (declare (ignore style env marks shard shards bail seed rerun failed-file durations list))
   (let ((target-pattern (etypecase target-pattern
                           (string target-pattern)
                           (symbol (let ((*print-case* :downcase))
