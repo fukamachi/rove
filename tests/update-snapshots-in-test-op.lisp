@@ -1,3 +1,7 @@
+#+sbcl
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (require "SB-POSIX"))
+
 (defpackage #:rove/tests/update-snapshots-in-test-op
   (:use #:cl)
   (:import-from #:rove/tests/snapshot))

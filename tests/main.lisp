@@ -79,6 +79,7 @@
   (assert (rove:run :rove/tests/github-annotations))
   (assert (rove:run :rove/tests/agent-default-reporter))
   (assert (rove:run :rove/tests/rove-ros-exit-codes))
+  (assert (rove:run :rove/tests/rove-command))
   (assert (rove:run :rove/tests/snapshot))
   #+sbcl
   (assert (rove:run :rove/tests/update-snapshots-in-test-op)))

@@ -33,6 +33,9 @@
     (check-position stream 5 nil)
     (write-char #\? stream)
     (check-position stream 6 nil)
+    (write-sequence "abcd" stream :start 1 :end 3)
+    (write-sequence (list #\Newline #\!) stream)
+    (check-position stream 4 nil)
     (ok (fresh-line stream))
     (ok (null (fresh-line stream)))
     (check-position stream 3 t)))
@@ -40,7 +43,7 @@
 (deftest indented-string-output
   (let ((output (with-output-to-string (target)
                   (write-mixed-output (make-indent-stream target)))))
-    (ok (string= output (format nil "~%   é~%~%   λ!end~%~%     y~%   ta?~%")))))
+    (ok (string= output (format nil "~%   é~%~%   λ!end~%~%     y~%   ta?bc~%   !~%")))))
 
 (deftest nested-indented-string-output
   (let ((output (with-output-to-string (target)
@@ -50,7 +53,7 @@
                       (check-position outer 2 t)
                       (write-char #\x outer)
                       (check-position outer 3 nil))))))
-    (ok (string= output (format nil "~%     é~%~%     λ!end~%~%       y~%     ta?~%  x")))))
+    (ok (string= output (format nil "~%     é~%~%     λ!end~%~%       y~%     ta?bc~%     !~%  x")))))
 
 (defclass counting-output-stream (fundamental-character-output-stream)
   ((calls :initform 0 :accessor write-calls)))

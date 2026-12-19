@@ -1,13 +1,18 @@
-(in-package #:cl-user)
 (defpackage #:rove/misc/stream
-  (:use #:cl
-        #:trivial-gray-streams)
+  (:use #:cl)
+  (:import-from #+sbcl #:sb-gray #-sbcl #:trivial-gray-streams
+                #:fundamental-character-output-stream
+                #:stream-write-char #:stream-write-string
+                #:stream-line-column #:stream-start-line-p
+                #:stream-finish-output #:stream-force-output #:stream-clear-output)
+  #-sbcl
+  (:import-from #:trivial-gray-streams #:trivial-gray-stream-mixin)
   (:export #:make-indent-stream
            #:stream-indent-level
            #:with-indent))
 (in-package #:rove/misc/stream)
 
-(defclass indent-stream (trivial-gray-stream-mixin
+(defclass indent-stream (#-sbcl trivial-gray-stream-mixin
                          fundamental-character-output-stream)
   ((stream :initarg :stream
            :accessor stream-real-stream)
