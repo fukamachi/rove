@@ -16,8 +16,8 @@ rove my-app/tests --failed-file failed-tests.txt     # record failures
 rove my-app/tests --rerun failed-tests.txt           # run only those
 ```
 
-Exit status `0` means passed, `1` a test failed, and `2` the run stopped before any failure:
-a load error, a hook that signaled, or a target that matched no tests.
+Exit status `0` means passed, `1` a test failed, and `2` the run could not complete:
+for example a load error, a hook that signaled, or a target that matched no tests.
 
 When an agent environment is detected, the output is one `ERROR` line per failure and a
 `TOTAL` line. Load warnings and what the tests print are in the file named after `log:`.
@@ -76,9 +76,9 @@ Name each package after its file (`tests/users.lisp` is `my-app/tests/users`).
 - `--marks '(not :slow)'` selects by mark. `:timeout` is in seconds.
 - `matches` compares the printed value with a string literal. For a new one, write `""` and
   run with `--update-snapshots` (SBCL).
-- `--update-snapshots` also rewrites the literal of any failing `equal`, `=`, `string=` and
-  similar comparison, so a real bug can become the expected value. Run it on one deftest and
-  read `git diff`.
+- `--update-snapshots` also rewrites a failing `equal`, `=`, `string=` or similar comparison
+  that has a literal on one side, except inside `failing`, so a real bug can become the
+  expected value. Run it on one deftest and read `git diff`.
 
 ## Setup and teardown
 

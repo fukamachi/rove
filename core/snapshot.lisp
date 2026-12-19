@@ -8,6 +8,7 @@
                 #:snapshot-form-text)
   (:import-from #:rove/core/stats
                 #:stats-snapshot-run
+                #:in-expected-failure-p
                 #:reclassify-results
                 #:report-resolved-snapshot)
   (:import-from #:rove/core/result
@@ -29,6 +30,7 @@
            #:require-snapshot-update-support
            #:begin-snapshot-run
            #:remember-snapshot
+           #:protect-snapshot-location
            #:finish-snapshots
            #:snapshot-failure-p))
 (in-package #:rove/core/snapshot)
@@ -158,11 +160,13 @@
 (defclass literal-snapshot-failure (failed-assertion) ())
 
 (defstruct snapshot-check
-  source location package expected actual problem desc assertion predicate (index 1) passedp)
+  source location package expected actual problem desc assertion original-class
+  predicate (index 1) passedp)
 
 (defstruct snapshot-run
   (lock (#+sbcl sb-thread:make-mutex #-sbcl bt2:make-lock :name "snapshot observations")
         :read-only t)
+  (protected-locations (make-hash-table :test 'equal) :read-only t)
   checks)
 
 (defun require-snapshot-update-support (implementation)
@@ -177,9 +181,22 @@
   (when *update-snapshots*
     (setf (stats-snapshot-run stats) (make-snapshot-run))))
 
-(defun remember-snapshot (stats check assertion)
+(defun snapshot-location-key (source location)
+  (cons (first source) (rest location)))
+
+(defun protect-snapshot-location (stats source location)
+  (let ((run (and stats (stats-snapshot-run stats))))
+    (when (and run location (plusp (second location)) (<= 0 (third location))
+               (in-expected-failure-p stats))
+      (#+sbcl sb-thread:with-mutex #-sbcl bt2:with-lock-held ((snapshot-run-lock run))
+        (setf (gethash (snapshot-location-key source location)
+                       (snapshot-run-protected-locations run))
+              t)))))
+
+(defun remember-snapshot (stats check assertion original-class)
   (let ((run (stats-snapshot-run stats)))
-    (setf (snapshot-check-assertion check) assertion)
+    (setf (snapshot-check-assertion check) assertion
+          (snapshot-check-original-class check) original-class)
     (#+sbcl sb-thread:with-mutex #-sbcl bt2:with-lock-held ((snapshot-run-lock run))
       (push check (snapshot-run-checks run)))))
 
@@ -210,17 +227,35 @@
        (setf (gethash assertion changed) t))
       (t (change-class assertion 'passed-assertion)))))
 
-(defun collect-snapshot-requests (checks changed)
+(defun resolve-protected-snapshot (check changed)
+  (let ((assertion (snapshot-check-assertion check))
+        (class (snapshot-check-original-class check)))
+    (change-class assertion class)
+    (unless (typep assertion 'passed-assertion)
+      (setf (gethash assertion changed) t))
+    (when (and (null (snapshot-check-predicate check))
+               (or (snapshot-check-problem check)
+                   (string/= (snapshot-check-expected check) (snapshot-check-actual check))))
+      (setf (slot-value assertion 'rove/core/result::desc)
+            (snapshot-diagnostic (snapshot-check-expected check)
+                                 (snapshot-check-actual check)
+                                 t (snapshot-check-problem check)
+                                 (snapshot-check-desc check))))))
+
+(defun collect-snapshot-requests (checks protected-locations changed)
   (let ((locations (make-hash-table :test 'equal))
         (files (make-hash-table :test 'equal)))
     (dolist (check checks)
-      (push check (gethash (cons (first (snapshot-check-source check))
-                                 (rest (snapshot-check-location check)))
+      (push check (gethash (snapshot-location-key (snapshot-check-source check)
+                                                  (snapshot-check-location check))
                            locations)))
     (maphash
      (lambda (key group)
        (let ((check (first group)))
          (cond
+           ((gethash key protected-locations)
+            (dolist (item group)
+              (resolve-protected-snapshot item changed)))
            ((and (snapshot-check-predicate check) (every #'snapshot-check-passedp group))
             (dolist (item group)
               (resolve-snapshot item nil changed)))
@@ -253,7 +288,7 @@
       (setf (stats-snapshot-run stats) nil)
       (let* ((checks (reverse (snapshot-run-checks run)))
              (changed (make-hash-table :test 'eq))
-             (files (collect-snapshot-requests checks changed)))
+             (files (collect-snapshot-requests checks (snapshot-run-protected-locations run) changed)))
         (maphash
          (lambda (file requests)
            (dolist (result (rewrite-snapshot-file file (mapcar #'car requests)
