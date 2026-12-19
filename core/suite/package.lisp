@@ -48,6 +48,9 @@
            #:test-shard
            #:package-suite
            #:run-suite-tests
+           #:find-test-suite
+           #:call-with-suite-hooks
+           #:call-with-suite-test-hooks
            #:*shuffle-state*
            #:make-shuffle-state
            #:shuffle-state-seed
@@ -145,6 +148,9 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defun suite-tests (suite)
   (reverse (remove-if #'null (slot-value suite '%tests) :key #'get-test)))
+
+(defun find-test-suite (name)
+  (find-if (lambda (suite) (member name (slot-value suite '%tests))) (all-suites)))
 
 (defun make-new-suite (package)
   (let ((pathname (resolve-file (or *load-pathname* *compile-file-pathname*))))
@@ -245,6 +251,28 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
         (remove-if-not (lambda (name) (funcall *test-filter* name suite)) tests)
         tests)))
 
+(defun call-with-suite-hooks (suite function)
+  (let ((*package* (suite-package suite))
+        (name (suite-name suite)))
+    (unwind-protect
+         (progn
+           (when (suite-setup suite)
+             (call-with-report-phase *stats* :setup name nil (suite-setup suite)))
+           (funcall function))
+      (when (suite-teardown suite)
+        (call-with-report-phase *stats* :teardown name nil (suite-teardown suite))))))
+
+(defun call-with-suite-test-hooks (suite function)
+  (let ((*test-filter* nil)
+        (*target-test-filter* nil))
+    (unwind-protect
+         (progn
+           (mapc #'funcall (reverse *before-test-hooks*))
+           (mapc #'run-hook (reverse (suite-before-hooks suite)))
+           (funcall function))
+      (mapc #'run-hook (reverse (suite-after-hooks suite)))
+      (mapc #'funcall (reverse *after-test-hooks*)))))
+
 (defgeneric run-suite-tests (suite)
   (:method (suite)
     (run-suite-tests (package-suite suite))))
@@ -263,24 +291,13 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
       (suite-begin *stats* suite-name)
       (handler-case
           (with-context (context :name suite-name :kind :suite)
-            (unwind-protect
-                 (progn
-                   (when (suite-setup suite)
-                     (call-with-report-phase *stats* :setup suite-name nil (suite-setup suite)))
-                   (dolist (test tests)
-                     (when (deftest-withheld-p)
-                       (return))
-                     (let ((*test-filter* nil)
-                           (*target-test-filter* nil))
-                       (unwind-protect
-                           (progn
-                             (mapc #'funcall (reverse *before-test-hooks*))
-                             (mapc #'run-hook (reverse (suite-before-hooks suite)))
-                             (funcall (get-test test)))
-                         (mapc #'run-hook (reverse (suite-after-hooks suite)))
-                         (mapc #'funcall (reverse *after-test-hooks*))))))
-              (when (suite-teardown suite)
-                (call-with-report-phase *stats* :teardown suite-name nil (suite-teardown suite)))))
+            (call-with-suite-hooks
+             suite
+             (lambda ()
+               (dolist (test tests)
+                 (when (deftest-withheld-p)
+                   (return))
+                 (call-with-suite-test-hooks suite (lambda () (funcall (get-test test))))))))
         (quit-early ()))
       (suite-finish *stats* suite-name))
     (when (toplevel-stats-p *stats*)

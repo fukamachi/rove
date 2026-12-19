@@ -70,6 +70,8 @@
           nil))
       (funcall thunk)))
 
+(defvar *running-deftest* nil)
+
 (defun call-with-testing-with-options (desc name function &optional timeout definition)
   (when (and definition (deftest-withheld-p))
     (return-from call-with-testing-with-options nil))
@@ -77,22 +79,23 @@
   (unwind-protect
        (with-context (context :name (or name desc) :description desc
                               :definition definition :kind (when definition :deftest))
-         (if *debug-on-error*
-             (call-with-test-timeout timeout function)
-             (block nil
-               (handler-bind ((error
-                                (lambda (e)
-                                  (record *stats*
-                                          (make-instance 'failed-assertion
-                                                         :form t
-                                                         :reason e
-                                                         :stacks #+sbcl (capture-stack)
-                                                                 #-sbcl (dissect:stack)
-                                                         :labels (and *stats*
-                                                                      (stats-context-labels *stats*))
-                                                         :desc "Raise an error while testing."))
-                                  (return nil))))
-                 (call-with-test-timeout timeout function)))))
+         (let ((*running-deftest* (or *running-deftest* (not (null definition)))))
+           (if *debug-on-error*
+               (call-with-test-timeout timeout function)
+               (block nil
+                 (handler-bind ((error
+                                  (lambda (e)
+                                    (record *stats*
+                                            (make-instance 'failed-assertion
+                                                           :form t
+                                                           :reason e
+                                                           :stacks #+sbcl (capture-stack)
+                                                                   #-sbcl (dissect:stack)
+                                                           :labels (and *stats*
+                                                                        (stats-context-labels *stats*))
+                                                           :desc "Raise an error while testing."))
+                                    (return nil))))
+                   (call-with-test-timeout timeout function))))))
     (test-finish *stats* desc)
 
     (when (and *quit-on-failure*

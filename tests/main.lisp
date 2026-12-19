@@ -56,6 +56,7 @@
   (testing-returns-the-body-result)
   (system-packages-finds-a-package-recorded-under-its-fasl)
   (assert (rove:run :rove/tests/current-behavior))
+  (assert (rove:run :rove/tests/run-test-hooks))
   (assert (rove:run :rove/tests/cheaper-ok))
   (assert (rove:run :rove/tests/drop-cl-ppcre))
   (assert (rove:run :rove/tests/drop-dissect))

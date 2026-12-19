@@ -8,21 +8,27 @@
   (:use-reexport #:rove/reporter)
   (:import-from #:rove/core/run #:compile-wild-card)
   (:import-from #:rove/core/suite
+                #:call-with-suite
                 #:call-with-run-bail
                 #:call-with-run-seed
                 #:run-system-tests)
   (:import-from #:rove/core/suite/package
+                #:find-test-suite
+                #:call-with-suite-hooks
+                #:call-with-suite-test-hooks
                 #:*collect-test-suites*
                 #:*target-test-filter*
                 #:*test-filter*
                 #:*shard*
                 #:*shard-count*
                 #:check-shard)
+  (:import-from #:rove/core/test #:*running-deftest*)
   (:import-from #:rove/core/marks
                 #:*mark-expr*
                 #:normalize-mark-expr)
   (:import-from #:rove/core/stats
                 #:*stats*
+                #:deftest-withheld-p
                 #:stats-results
                 #:summarize
                 #:plan)
@@ -108,28 +114,53 @@ randomized run, the third value includes :SEED set to the seed used."))
               *target-test-filter*
               (and *test-filter* (not (funcall *test-filter* test-name))))
       (return-from run-test (values t nil)))
-    (with-reporter style
-      (begin-snapshot-run *stats*)
-      (let ((result (testing nil
-                      (let ((*test-filter* nil))
-                        (funcall test)))))
-        (finish-snapshots *stats*)
-        (when (some #'snapshot-failure-p (stats-results *stats*))
-          (summarize *stats*))
-        (values (passedp *stats*)
-                result)))))
+    (let ((suite (unless *running-deftest* (find-test-suite test-name))))
+      (with-reporter style
+        (begin-snapshot-run *stats*)
+        (flet ((run-body ()
+                 (testing nil
+                   (let ((*test-filter* nil))
+                     (funcall test)))))
+          (let ((result (if (and suite (not (deftest-withheld-p)))
+                            (call-with-suite-hooks
+                             suite
+                             (lambda () (call-with-suite-test-hooks suite #'run-body)))
+                            (run-body))))
+            (finish-snapshots *stats*)
+            (when (some #'snapshot-failure-p (stats-results *stats*))
+              (summarize *stats*))
+            (values (passedp *stats*) result)))))))
+
+(defun run-test-groups (tests)
+  (call-with-suite
+   (lambda ()
+     (loop while tests
+           for suite = (caar tests)
+           do (cond
+                ((null suite)
+                 (let ((*test-filter* nil))
+                   (funcall (cdr (pop tests)))))
+                ((deftest-withheld-p)
+                 (return))
+                (t
+                 (call-with-suite-hooks
+                  suite
+                  (lambda ()
+                    (loop while (and tests (eq suite (caar tests)) (not (deftest-withheld-p)))
+                          do (call-with-suite-test-hooks suite (cdr (pop tests))))))))))))
 
 (defmethod run-tests (test-names &key (style :spec))
   (when *collect-test-suites*
     (return-from run-tests (values t nil)))
   (let* ((filter *test-filter*)
+         (nested *running-deftest*)
          (tests (loop for name in test-names
                       for test = (ensure-test name)
                       when (and (null *target-test-filter*)
                                 (or (null filter) (funcall filter name)))
-                      collect test)))
+                      collect (cons (unless nested (find-test-suite name)) test))))
     (with-reporter style
-      (run-test-functions tests))))
+      (run-test-groups tests))))
 
 (defgeneric run-suite (suite &key style)
   (:method (suite &key (style :spec))
