@@ -46,7 +46,7 @@ Rove resolves every target before running any deftest, suite setup, or hook.
 If any target cannot be resolved or matches no deftests, Rove names it and
 exits with code `2`. An `.asd` or `.lisp` file path must be the only target.
 
-For a package target, Rove looks for a system with the package's name, then
+For package and deftest targets, Rove looks for a system with the package's name, then
 for the longest system name found by removing slash-delimited suffixes.
 
 If neither exists, Rove uses `--system` or, when the current directory

@@ -69,7 +69,7 @@ $ rove -r spec tests/request.lisp
 - [Test hooks](docs/hooks.md) covers setup and cleanup for systems and packages.
 - [Using Rove](docs/agent-guide.md) is the guide for coding agents.
 
-## Examples
+## Projects using Rove
 
 * [fukamachi/sanitized-params](https://github.com/fukamachi/sanitized-params)
 * [fukamachi/jsonrpc](https://github.com/fukamachi/jsonrpc) (package-inferred-system)
