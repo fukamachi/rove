@@ -13,6 +13,7 @@
 (defparameter *agent-variables* '("CLAUDECODE" "CODEX_THREAD_ID" "AGENT" "ROVE_AGENT"))
 
 (defun call-with-agent-environment (settings function)
+  #+sbcl (require "SB-POSIX")
   (let ((environment
           (loop for name in *agent-variables*
                 collect (cons name (or (cdr (assoc name settings :test #'string=)) ""))))

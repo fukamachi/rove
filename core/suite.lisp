@@ -81,16 +81,27 @@
   (call-with-report-phase *stats* :load (string-downcase system) nil
                           (lambda () (asdf:find-system system))))
 
+(defun quickload-function ()
+  (let ((package (find-package "QUICKLISP")))
+    (when package
+      (let ((symbol (find-symbol "QUICKLOAD" package)))
+        (when (and symbol (fboundp symbol))
+          (fdefinition symbol))))))
+
+(defun load-system (name &rest quickload-options)
+  (let ((quickload (quickload-function)))
+    (if quickload
+        (apply quickload name quickload-options)
+        (asdf:load-system name))))
+
 (defun load-test-system (system)
   (let ((system-name (asdf:component-name system)))
-    #+quicklisp
-    (if *verbose-system-load*
-        (ql:quickload system-name :verbose t :prompt nil)
-        (ql:quickload system-name :silent (not *capture-system-load-output*)))
-    (cond (*update-snapshots*
-           (load-system-for-snapshot-update system))
-          #-quicklisp
-          (t (asdf:load-system system-name)))))
+    (when (or (not *update-snapshots*) (quickload-function))
+      (if *verbose-system-load*
+          (load-system system-name :verbose t :prompt nil)
+          (load-system system-name :silent (not *capture-system-load-output*))))
+    (when *update-snapshots*
+      (load-system-for-snapshot-update system))))
 
 (defgeneric run-system (system)
   (:method ((system symbol))

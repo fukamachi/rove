@@ -1,7 +1,3 @@
-#+sbcl
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (require "SB-POSIX"))
-
 (defpackage #:rove/core/snapshot-source
   (:use #:cl)
   (:import-from #:uiop)
@@ -157,7 +153,7 @@
       (write-char #\" stream)))
 
   (defun replace-source (file original date edits)
-    (let ((mode (sb-posix:stat-mode (sb-posix:stat file))))
+    (let ((mode (uiop:symbol-call :sb-posix :stat-mode (uiop:symbol-call :sb-posix :stat file))))
       (uiop:with-temporary-file (:stream stream :pathname staging
                                  :directory (uiop:pathname-directory-pathname file)
                                  :direction :output :element-type '(unsigned-byte 8))
@@ -172,11 +168,11 @@
           (dolist (piece pieces)
             (write-sequence piece stream)))
         :close-stream
-        (sb-posix:chmod staging (logand mode #o7777))
+        (uiop:symbol-call :sb-posix :chmod staging (logand mode #o7777))
         (when (and (eql date (file-write-date file))
                    (equalp original (source-bytes file)))
           (invalidate-snapshot-compile-outputs file)
-          (sb-posix:rename staging file)
+          (uiop:symbol-call :sb-posix :rename staging file)
           t))))
 
   (defun prepare-snapshot-edit (file request original date ok matches)
@@ -204,6 +200,7 @@
                               condition))))))
 
   (defun rewrite-snapshot-file (file requests ok matches)
+    (require "SB-POSIX")
     (sb-thread:with-mutex (*rewrite-lock*)
       (handler-case
           (let ((original (source-bytes file))
@@ -220,7 +217,10 @@
                 (unless (cdr result)
                   (setf (cdr result) "Source changed during the snapshot update."))))
             results)
-        ((or file-error stream-error sb-posix:syscall-error) (condition)
+        (error (condition)
+          (unless (or (typep condition '(or file-error stream-error))
+                      (typep condition (find-symbol "SYSCALL-ERROR" "SB-POSIX")))
+            (error condition))
           (loop for request in requests
                 collect (cons request (format nil "Could not update snapshot source: ~A" condition))))))))
 
