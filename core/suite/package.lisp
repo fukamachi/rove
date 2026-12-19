@@ -38,6 +38,7 @@
            #:set-test
            #:remove-test
            #:suite-name
+           #:suite-package
            #:suite-setup
            #:suite-teardown
            #:suite-around-function
@@ -52,6 +53,8 @@
            #:test-shard
            #:package-suite
            #:run-suite-tests
+           #:run-selected-suite-tests
+           #:call-with-around-hook
            #:find-test-suite
            #:call-with-suite-hooks
            #:call-with-suite-test-hooks
@@ -267,13 +270,12 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
         (remove-if-not (lambda (name) (funcall *test-filter* name suite)) tests)
         tests)))
 
-(defun around-call-error (suite form reason)
-  (error "~(~A~) in package ~A ~A."
-         form (package-name (suite-package suite)) reason))
+(defun around-call-error (scope name form reason)
+  (error "~(~A~) in ~(~A~) ~A ~A." form scope name reason))
 
 (defvar *note-around-entry-error* nil)
 
-(defun call-with-around-hook (suite form around function)
+(defun call-with-around-hook (scope name form around function)
   (unless around
     (return-from call-with-around-hook (funcall function)))
   (let ((state :pending)
@@ -281,7 +283,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (flet ((run ()
              (unless (eq state :pending)
                (setf state :repeated)
-               (around-call-error suite form "called run more than once"))
+               (around-call-error scope name form "called run more than once"))
              (setf state :running)
              (setf results (multiple-value-list (funcall function)))
              (when (eq state :running)
@@ -292,16 +294,16 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
                                 (funcall *note-around-entry-error* condition)))))
         (funcall around #'run)))
     (ecase state
-      (:pending (around-call-error suite form "returned without calling run"))
-      (:running (around-call-error suite form "returned before run finished"))
-      (:repeated (around-call-error suite form "called run more than once"))
+      (:pending (around-call-error scope name form "returned without calling run"))
+      (:running (around-call-error scope name form "returned before run finished"))
+      (:repeated (around-call-error scope name form "called run more than once"))
       (:finished (values-list results)))))
 
 (defun call-with-suite-hooks (suite function &key (run-around-p t))
   (let ((*package* (suite-package suite))
         (name (suite-name suite)))
     (call-with-around-hook
-     suite :suite-around (and run-around-p (suite-around-function suite))
+     :package (package-name *package*) :suite-around (and run-around-p (suite-around-function suite))
      (lambda ()
        (unwind-protect
             (progn
@@ -315,7 +317,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   (let ((*test-filter* nil)
         (*target-test-filter* nil))
     (call-with-around-hook
-     suite :each-around (suite-each-around-function suite)
+     :package (package-name (suite-package suite)) :each-around (suite-each-around-function suite)
      (lambda ()
        (unwind-protect
             (progn
@@ -331,17 +333,22 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
          (mapc #'run-hook (reverse (suite-after-hooks suite)))
          (mapc #'funcall (reverse *after-test-hooks*)))))))
 
-(defgeneric run-suite-tests (suite)
-  (:method (suite)
-    (run-suite-tests (package-suite suite))))
+(defgeneric run-suite-tests (suite &key system-hooks)
+  (:method (suite &key (system-hooks t))
+    (run-suite-tests (package-suite suite) :system-hooks system-hooks)))
 
-(defmethod run-suite-tests ((suite suite))
+(defmethod run-suite-tests ((suite suite) &key system-hooks)
+  (declare (ignore system-hooks))
   (when *collect-test-suites*
     (funcall *collect-test-suites* nil suite)
     (return-from run-suite-tests (values t nil)))
-  (let* ((suite-name (suite-name suite))
-         (*package* (suite-package suite))
-         (tests (shuffle-for-run (selected-suite-tests suite))))
+  (let ((*package* (suite-package suite)))
+    (run-selected-suite-tests suite (selected-suite-tests suite))))
+
+(defun run-selected-suite-tests (suite tests &optional wrap)
+  (let ((suite-name (suite-name suite))
+        (*package* (suite-package suite))
+        (tests (shuffle-for-run tests)))
     (when (toplevel-stats-p *stats*)
       (initialize *stats*))
     (unless (or (and tests (deftest-withheld-p))
@@ -349,14 +356,18 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
       (suite-begin *stats* suite-name)
       (handler-case
           (with-context (context :name suite-name :kind :suite)
-            (call-with-suite-hooks
-             suite
-             (lambda ()
-               (dolist (test tests)
-                 (when (deftest-withheld-p)
-                   (return))
-                 (call-with-suite-test-hooks suite (lambda () (funcall (get-test test))))))
-             :run-around-p (not (null tests))))
+            (flet ((run-suite ()
+                     (call-with-suite-hooks
+                      suite
+                      (lambda ()
+                        (dolist (test tests)
+                          (when (deftest-withheld-p)
+                            (return))
+                          (call-with-suite-test-hooks suite (lambda () (funcall (get-test test))))))
+                      :run-around-p (not (null tests)))))
+              (if wrap
+                  (funcall wrap #'run-suite)
+                  (run-suite))))
         (quit-early ()))
       (suite-finish *stats* suite-name))
     (when (toplevel-stats-p *stats*)

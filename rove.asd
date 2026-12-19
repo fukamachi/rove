@@ -51,6 +51,7 @@
                "rove/tests/current-behavior"
                "rove/tests/run-test-hooks"
                "rove/tests/suite-around"
+               "rove/tests/system-hooks"
                "rove/tests/cheaper-ok"
                "rove/tests/drop-cl-ppcre"
                "rove/tests/drop-dissect"

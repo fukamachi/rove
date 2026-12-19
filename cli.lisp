@@ -216,11 +216,18 @@ Example: rove my-app/tests::example-test"))
              (when component
                (values component (asdf:component-system component))))))))
 
-(defun run-lisp-suites (packages)
-  (dolist (package (rove/core/suite:shuffle-for-run packages))
-    (let ((suite (rove:find-suite package)))
-      (when (and suite (rove:suite-tests suite))
-        (rove:run-suite suite :style rove:*default-reporter*)))))
+(defun run-lisp-suites (packages &optional system)
+  (let ((suites (loop for package in (rove/core/suite:shuffle-for-run packages)
+                      for suite = (rove:find-suite package)
+                      when (and suite (rove:suite-tests suite))
+                        collect suite)))
+    (if (some (lambda (suite) (rove/core/suite/system:suite-hook-system suite system)) suites)
+        (rove:with-reporter rove:*default-reporter*
+          (rove/core/snapshot:begin-snapshot-run rove/core/stats:*stats*)
+          (rove/core/suite::call-with-suite
+           (lambda () (rove/core/suite::run-package-suites suites system))))
+        (dolist (suite suites)
+          (rove:run-suite suite :style rove:*default-reporter*)))))
 
 (defun run-system-lisp (component system)
   (rove/core/suite::load-system-tests system)
@@ -233,7 +240,7 @@ Example: rove my-app/tests::example-test"))
              (declare (ignore suite))
              (member (get name 'rove/core/suite/package::test-load-pathname)
                      files :test #'equal))))
-    (run-lisp-suites packages)))
+    (run-lisp-suites packages system)))
 
 (defun run-lisp (path system-option)
   (multiple-value-bind (component system) (lisp-target-component path system-option)

@@ -371,9 +371,6 @@
                 (lambda (name suite) (member name (gethash suite selected-tests)))))
           (rove/core/suite::call-with-suite
            (lambda ()
-             (dolist (group (rove/core/suite:shuffle-for-run ordered))
-               (destructuring-bind (system . suites) group
-                 (if system
-                     (rove/core/suite::run-loaded-system-suites system suites)
-                     (dolist (suite (rove/core/suite:shuffle-for-run suites))
-                       (rove/core/suite:run-suite-tests suite))))))))))))
+             (rove/core/suite::run-system-targets
+              (loop for (system . suites) in (rove/core/suite:shuffle-for-run ordered)
+                    collect (rove/core/suite::loaded-system-target system suites))))))))))
