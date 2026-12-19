@@ -208,6 +208,11 @@
                                               (lambda () (asdf:load-asd path)))
       name)))
 
+(defun single-system-definition ()
+  (let ((definitions (directory (merge-pathnames "*.asd" (uiop:getcwd)))))
+    (when (and definitions (null (cdr definitions)))
+      (first definitions))))
+
 (defun fallback-test-system (system-option)
   (cond (system-option
          (rove/core/suite::find-test-system
@@ -215,10 +220,10 @@
               (load-system-definition system-option)
               system-option)))
         (t
-         (let ((definitions (directory (merge-pathnames "*.asd" (uiop:getcwd)))))
-           (when (and definitions (null (cdr definitions)))
+         (let ((definition (single-system-definition)))
+           (when definition
              (rove/core/suite::find-test-system
-              (concatenate 'string (load-system-definition (first definitions)) "/tests") nil))))))
+              (concatenate 'string (load-system-definition definition) "/tests") nil))))))
 
 (defun test-package-system (package-name wildcard-start)
   (loop for end = (position #\/ package-name :end wildcard-start :from-end t)

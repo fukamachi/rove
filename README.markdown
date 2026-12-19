@@ -82,8 +82,13 @@ name found by removing slash-delimited suffixes. If neither exists, it uses
 `--system` or, when the current directory contains one `.asd` file, that
 file's `<name>/tests` system. An `.asd` passed to `--system` names its primary
 system. If the fallback system has no deftests, Rove follows its test-op
-delegation. System and file targets use their usual loaders regardless of
+delegation. System and `.asd` targets use their usual loaders regardless of
 `--system`.
+
+For a `.lisp` target, Rove looks for the file in the project identified by
+`--system` or by the only `.asd` file in the current directory. If it finds
+the file in a system, it loads that system and runs the deftests defined in
+the selected file. Otherwise, Rove loads the file directly.
 
 In `package::name`, `*` matches any sequence of characters. Quote wildcard
 targets in the shell. For example, `--system my-app/tests '*::parse-*'`
