@@ -129,6 +129,7 @@ interrupted run.
 
 | Option | Behavior |
 | --- | --- |
+| `-h`, `--help` | Print usage and exit successfully. |
 | `--update-snapshots` | Rewrite differing inline snapshot literals on SBCL. |
 | `--list` | List the selected deftests as lowercase `package::name` lines. Rove loads the targets to discover tests and skips suite hooks and test bodies. An empty list succeeds. |
 | `--system SYSTEM\|FILE.asd` | Load a fallback system for every package or wildcard target whose name does not identify a system. |

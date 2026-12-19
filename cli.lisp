@@ -87,6 +87,46 @@
        (or (uiop:string-suffix-p target ".asd")
            (uiop:string-suffix-p target ".lisp"))))
 
+(defun option-value-kind (argument)
+  (cond ((member argument '("-r" "--reporter") :test #'string=) :reporter)
+        ((member argument '("--marks" "--shard" "--timeout" "--durations"
+                           "--failed-file" "--rerun" "--bail" "--seed" "--system")
+                 :test #'string=)
+         :option)))
+
+(defun help-requested-p (arguments)
+  (loop for argument = (pop arguments)
+        while argument
+        when (member argument '("-h" "--help") :test #'string=)
+          return t
+        when (option-value-kind argument)
+          do (pop arguments)))
+
+(defun print-usage ()
+  (write-line "Usage: rove [options] TARGET...
+
+Targets: system, package, package::name, .asd file, or .lisp file.
+
+Options:
+  -r, --reporter REPORTER    Select quiet, spec, dot, or jsonl.
+  --disable-colors           Turn off colors.
+  --update-snapshots         Rewrite differing inline snapshots on SBCL.
+  --list                     List selected deftests without running them.
+  --system SYSTEM|FILE.asd   Use a system to resolve package or file targets.
+  --marks EXPR               Filter deftests by mark expression.
+  --shard I/N                Run shard I of N, with a zero-based index.
+  --timeout SECONDS          Set a positive default timeout per deftest.
+  --bail N                   Stop after N failed deftests.
+  --randomize                Shuffle suites and deftests and print the replay seed.
+  --seed N                   Shuffle with the given non-negative seed.
+  --durations N              Show the N slowest deftests.
+  --failed-file PATH         Write failed deftest names to PATH.
+  --rerun PATH               Run the deftests named in PATH.
+  -h, --help                 Print this usage text.
+
+Exit codes: 0 passed, 1 a test failed, 2 a usage or load error.
+Example: rove my-app/tests::example-test"))
+
 (defun parse-arguments (arguments)
   (let ((colors rove:*enable-colors*)
         (options (make-cli-options))
@@ -95,15 +135,12 @@
         (parse-error nil))
     (loop for argument = (pop arguments)
           while argument
-          for reporter-p = (member argument '("-r" "--reporter") :test #'string=)
-          for value-option-p = (member argument '("--marks" "--shard" "--timeout" "--durations"
-                                                "--failed-file" "--rerun" "--bail" "--seed" "--system")
-                                       :test #'string=)
-          for value = (when (or reporter-p value-option-p) (pop arguments))
+          for value-kind = (option-value-kind argument)
+          for value = (when value-kind (pop arguments))
           when (or (null parse-error) (string= argument "--failed-file"))
             do (handler-case
                    (cond
-                     (reporter-p
+                     ((eq value-kind :reporter)
                       (unless value
                         (error "Missing reporter after ~A." argument))
                       (setf rove:*default-reporter*
@@ -118,7 +155,7 @@
                      ((string= argument "--randomize")
                       (unless (cli-options-seed options)
                         (setf (cli-options-seed options) t)))
-                     (value-option-p
+                     ((eq value-kind :option)
                       (parse-option-value options argument value directory))
                      ((uiop:string-prefix-p "-" argument)
                       (error "Unknown option ~S." argument))
@@ -369,6 +406,9 @@
             (when path (rove/reporter/quiet::escape-field (namestring path))))))
 
 (defun run-cli (arguments)
+  (when (help-requested-p arguments)
+    (print-usage)
+    (return-from run-cli 0))
   (let ((invocation nil)
         (plain-list-p nil)
         (rove:*default-reporter* (rove::resolve-default-reporter))
