@@ -164,7 +164,7 @@ of their own.
 (ql:quickload :rove)
 ```
 
-On Linux with SBCL on `PATH`, install the standalone command:
+On Linux and macOS with SBCL on `PATH`, install the standalone command:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/fukamachi/rove/master/scripts/rove-installer.sh | sh
@@ -172,13 +172,19 @@ curl -fsSL https://raw.githubusercontent.com/fukamachi/rove/master/scripts/rove-
 
 The installer puts Rove under `${XDG_DATA_HOME:-$HOME/.local/share}/rove`
 and prints the executable directory to add to `PATH`. Set `ROVE_HOME` to
-change the installation directory. The executable directory is chosen from
-`ROVE_BIN_DIR`, then `XDG_BIN_HOME`, then the installation's `bin/` directory.
-Set `ROVE_ARCHIVE` to download a different source archive.
+change the installation directory. On a first install, the executable directory
+is chosen from `ROVE_BIN_DIR`, then `XDG_BIN_HOME`, then the installation's
+`bin/` directory.
+Rerun the installer to update Rove. An update uses the existing executable
+directory unless you set `ROVE_BIN_DIR` or `XDG_BIN_HOME`. Set `ROVE_ARCHIVE`
+to download a different source archive. A failed update leaves the installed
+command and source in place.
 
 To run from an existing checkout, use `bin/rove` directly or run
 `scripts/install.sh` to link it into `ROVE_BIN_DIR`, `XDG_BIN_HOME`, or
-`$HOME/.local/bin`, in that order.
+`$HOME/.local/bin`, in that order. You can rerun the script from the same
+checkout. Both installers report an error if the command path is occupied by
+a file, directory, or link to a different target.
 
 Run `rove t.asd` from your project directory. Rove loads the project's
 `.qlot/setup.lisp` when present, otherwise it loads `$QUICKLISP_HOME/setup.lisp`
@@ -192,7 +198,9 @@ curl -fsSL https://raw.githubusercontent.com/fukamachi/rove/master/scripts/rove-
 ```
 
 Use the same `ROVE_HOME` or `XDG_DATA_HOME` setting you used for installation.
-The standalone command does not support `COVERAGE`.
+Uninstall works even if you have already removed `source/`. It removes the
+installation directory when empty, so files you add alongside `source/` stay
+in place. The standalone command does not support `COVERAGE`.
 
 Optionally, install the binary with [Roswell](https://github.com/roswell/roswell/wiki):
 
