@@ -10,6 +10,8 @@
            #:stats-context-labels
            #:stats-results
            #:stats-snapshot-run
+           #:in-expected-failure-p
+           #:snapshot-updating-p
            #:reclassify-results
            #:report-resolved-snapshot
            #:stats-passed-tests
@@ -50,8 +52,6 @@
             :accessor stats-results)
    (snapshot-run :initform nil
                  :accessor stats-snapshot-run)
-   (deferred-failing :initform nil
-                     :accessor stats-deferred-failing-p)
    (expect-failure :initarg :expect-failure
                    :initform nil
                    :reader stats-expect-failure-p)
@@ -100,6 +100,14 @@
              (slot-value stats 'contexts)
              :key #'stats-name
              :initial-value nil))))
+
+(defun in-expected-failure-p (stats)
+  (some #'stats-expect-failure-p (slot-value stats 'contexts)))
+
+(defun snapshot-updating-p (stats)
+  (and stats
+       (stats-snapshot-run stats)
+       (not (in-expected-failure-p stats))))
 
 (defgeneric context-test-count (context)
   (:method ((context stats))
@@ -214,7 +222,6 @@
                               :definition definition
                               :kind (stats-kind context)
                               :plan (stats-plan context)
-                              :deferred-failing (stats-deferred-failing-p context)
                               :duration duration
                               :results (reverse (stats-results context))
                               :passed (passed-tests context)
@@ -237,10 +244,6 @@
                          (calc-duration ,start))))))
 
 (defun finish-failing (context)
-  (when (some (lambda (result) (typep result 'rove/core/result::provisional-assertion))
-              (stats-results context))
-    (setf (stats-deferred-failing-p context) t)
-    (return-from finish-failing nil))
   (let ((unexpected-passes (passed-tests context))
         (results (remove-if (lambda (result) (typep result 'failed))
                             (stats-results context)))
@@ -257,35 +260,21 @@
     (setf (stats-results context) results)
     nil))
 
-(defun resolve-failing-results (results)
-  (loop for result in results
-        unless (typep result 'failed)
-          collect (if (typep result 'passed-assertion)
-                      (let ((description (assertion-description result)))
-                        (change-class result 'failed-assertion
-                                      :desc (format nil "Expected to fail: ~A" description)))
-                      result)))
-
 (defun reclassify-test (object changed)
   (when (typep object 'test)
     (let ((results (test-results object))
-          (deferred (rove/core/result::test-deferred-failing-p object))
           (plan (rove/core/result::test-plan object)))
       (dolist (result results)
         (reclassify-test result changed))
-      (when (or deferred (some (lambda (result) (gethash result changed)) results))
-        (when deferred
-          (setf results (resolve-failing-results results)))
+      (when (some (lambda (result) (gethash result changed)) results)
         (let ((failed (remove-if-not (lambda (result) (typep result 'failed)) results)))
           (change-class object
                         (if (or failed (and plan (/= plan (length results))))
                             'failed-test
                             'passed-test)
-                        :results results
                         :failed failed
                         :passed (remove-if-not (lambda (result) (typep result 'passed)) results)
-                        :pending (remove-if-not (lambda (result) (typep result 'pending)) results)
-                        :deferred-failing nil))
+                        :pending (remove-if-not (lambda (result) (typep result 'pending)) results)))
         (setf (gethash object changed) t)))))
 
 (defun reclassify-results (stats changed)

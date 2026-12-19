@@ -12,6 +12,7 @@
                 #:compiled-snapshot-source
                 #:make-snapshot-check
                 #:remember-snapshot
+                #:protect-snapshot-location
                 #:literal-expectation-index
                 #:snapshot-form-text
                 #:literal-replacement
@@ -106,7 +107,7 @@
                                  (not (null result)))
                              reason)))
          (assertion
-           (make-instance class
+           (make-instance (if snapshot 'rove/core/result::provisional-assertion class)
                           :form form
                           :steps steps
                           :args (unless reason (mapcar #'car arguments))
@@ -123,7 +124,7 @@
                           :negative (not positive)
                           :source-location source-location)))
     (when snapshot
-      (remember-snapshot *stats* snapshot assertion))
+      (remember-snapshot *stats* snapshot assertion class))
     (let ((*suppress-assertion-printing* (or snapshot *suppress-assertion-printing*)))
       (record *stats* assertion))
     result))
@@ -142,7 +143,7 @@
 (defun record-snapshot (form value expected package steps start desc class-fn positive location source)
   (multiple-value-bind (actual problem) (snapshot-text value package)
     (let* ((matches-p (and (null problem) (string= expected actual)))
-           (updating (and positive *stats* (stats-snapshot-run *stats*)))
+           (updating (and positive (snapshot-updating-p *stats*)))
            (snapshot (when (and updating source location
                                 (plusp (second location)) (<= 0 (third location)))
                        (make-snapshot-check :source source :location location :package package
@@ -158,15 +159,14 @@
                     (rove/core/stats::calc-duration start)
                     (or diagnostic desc)
                     class-fn positive location
-                    (cond (snapshot 'rove/core/result::provisional-assertion)
-                          (problem 'failed-assertion))
+                    (when problem 'failed-assertion)
                     snapshot))))
 
 (defun record-literal-expectation (form result arguments steps start desc class-fn location
                                    operands index package source)
   (let ((duration (rove/core/stats::calc-duration start))
         snapshot diagnostic)
-    (when (and *stats* (stats-snapshot-run *stats*) (not (eq result *fail*)))
+    (when (and (snapshot-updating-p *stats*) (not (eq result *fail*)))
       (let ((located (and source location (plusp (second location)) (<= 0 (third location)))))
         (when (or located (not result))
           (let ((predicate (first form))
@@ -186,14 +186,15 @@
                             desc)))))))))
     (%okng-record form result arguments steps nil nil duration (or diagnostic desc)
                   class-fn t location
-                  (cond (snapshot 'rove/core/result::provisional-assertion)
-                        (diagnostic 'literal-snapshot-failure))
+                  (when diagnostic 'literal-snapshot-failure)
                   snapshot)))
 
 (defun call-with-assertion (evaluate recording-options form steps positive location
                             &optional snapshot-expected literal-index package-name source)
   (let ((start (get-internal-real-time))
         (inspection (make-inspection)))
+    (when source
+      (protect-snapshot-location *stats* source location))
     (handler-bind
         ((error (lambda (condition)
                   (let ((result *fail*)

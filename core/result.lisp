@@ -176,9 +176,6 @@
    (plan :initarg :plan
          :initform nil
          :reader test-plan)
-   (deferred-failing :initarg :deferred-failing
-                     :initform nil
-                     :reader test-deferred-failing-p)
    (duration :initarg :duration
              :initform 0
              :reader test-duration)
