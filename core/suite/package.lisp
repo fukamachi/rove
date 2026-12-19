@@ -77,6 +77,8 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defvar *test-filter* nil)
 
+(defvar *target-test-filter* nil)
+
 (defvar *shard* nil)
 (defvar *shard-count* nil)
 
@@ -226,6 +228,8 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defun selected-suite-tests (suite)
   (let ((tests (suite-tests suite)))
+    (when *target-test-filter*
+      (setf tests (remove-if-not (lambda (name) (funcall *target-test-filter* name suite)) tests)))
     (when *mark-expr*
       (setf tests (remove-if-not #'test-selected-by-marks-p tests)))
     (when *shard-count*
@@ -234,7 +238,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
                                    (test-in-shard-p test *shard* *shard-count*))
                                  tests)))
     (if *test-filter*
-        (remove-if-not *test-filter* tests)
+        (remove-if-not (lambda (name) (funcall *test-filter* name suite)) tests)
         tests)))
 
 (defgeneric run-suite-tests (suite)
@@ -248,7 +252,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (when (toplevel-stats-p *stats*)
       (initialize *stats*))
     (unless (or (and tests (deftest-withheld-p))
-                (and (null tests) (or *mark-expr* *shard-count* *test-filter*)))
+                (and (null tests) (or *target-test-filter* *mark-expr* *shard-count* *test-filter*)))
       (suite-begin *stats* suite-name)
       (handler-case
           (with-context (context :name suite-name :kind :suite)
@@ -259,7 +263,8 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
                    (dolist (test tests)
                      (when (deftest-withheld-p)
                        (return))
-                     (let ((*test-filter* nil))
+                     (let ((*test-filter* nil)
+                           (*target-test-filter* nil))
                        (unwind-protect
                            (progn
                              (mapc #'funcall (reverse *before-test-hooks*))

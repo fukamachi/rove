@@ -6,12 +6,13 @@
   (:use-reexport #:rove/core/suite)
   (:use-reexport #:rove/core/result)
   (:use-reexport #:rove/reporter)
-  (:import-from #:rove/core/run)
+  (:import-from #:rove/core/run #:compile-wild-card)
   (:import-from #:rove/core/suite
                 #:call-with-run-bail
                 #:call-with-run-seed
                 #:run-system-tests)
   (:import-from #:rove/core/suite/package
+                #:*target-test-filter*
                 #:*test-filter*
                 #:*shard*
                 #:*shard-count*
@@ -102,7 +103,8 @@ randomized run, the third value includes :SEED set to the seed used."))
 
 (defmethod run-test (test-name &key (style :spec))
   (let ((test (ensure-test test-name)))
-    (when (and *test-filter* (not (funcall *test-filter* test-name)))
+    (when (or *target-test-filter*
+              (and *test-filter* (not (funcall *test-filter* test-name))))
       (return-from run-test (values t nil)))
     (with-reporter style
       (begin-snapshot-run *stats*)
@@ -119,7 +121,8 @@ randomized run, the third value includes :SEED set to the seed used."))
   (let* ((filter *test-filter*)
          (tests (loop for name in test-names
                       for test = (ensure-test name)
-                      when (or (null filter) (funcall filter name))
+                      when (and (null *target-test-filter*)
+                                (or (null filter) (funcall filter name)))
                       collect test)))
     (with-reporter style
       (run-test-functions tests))))
@@ -173,40 +176,6 @@ randomized run, the third value includes :SEED set to the seed used."))
       (if info
           (values (and passed (not (getf info :unknown-rerun-name))) results info)
           (values passed results)))))
-
-(defun compile-wild-card (pattern)
-  (check-type pattern string)
-  (let ((pattern (copy-seq pattern))
-        (pattern-length (length pattern)))
-    (lambda (value)
-      (check-type value string)
-      (loop with pattern-index = 0
-            with value-index = 0
-            with after-star = nil
-            with star-end = 0
-            with value-length = (length value)
-            for token = (when (< pattern-index pattern-length)
-                          (char pattern pattern-index))
-            for character = (when (< value-index value-length)
-                              (char value value-index))
-            do (cond
-                 ((and (null token)
-                       (or (null character)
-                           (and (eql character #\Newline)
-                                (= (1+ value-index) value-length))))
-                  (return t))
-                 ((eql token #\*)
-                  (setf after-star (incf pattern-index)
-                        star-end value-index))
-                 ((and token (eql token character))
-                  (incf pattern-index)
-                  (incf value-index))
-                 ((and after-star
-                       (< star-end value-length)
-                       (char/= (char value star-end) #\Newline))
-                  (setf pattern-index after-star
-                        value-index (incf star-end)))
-                 (t (return nil)))))))
 
 (defun run* (target-pattern &rest args &key style env marks shard shards bail seed rerun failed-file durations list)
   (declare (ignore style env marks shard shards bail seed rerun failed-file durations list))

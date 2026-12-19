@@ -12,7 +12,7 @@
 (in-package #:rove/cli)
 
 (defstruct cli-options
-  list-tests marks shard shards timeout durations failed-file rerun bail seed)
+  list-tests marks shard shards timeout durations failed-file rerun bail seed system)
 
 (defun reject-reader-label (stream subchar argument)
   (declare (ignore stream subchar argument))
@@ -43,6 +43,10 @@
            (if (string= option "--failed-file")
                (setf (cli-options-failed-file options) path)
                (setf (cli-options-rerun options) path))))
+        ((string= option "--system")
+         (when (zerop (length text))
+           (error "Expected a system name or .asd file."))
+         (setf (cli-options-system options) text))
         ((string= option "--marks")
          (setf (cli-options-marks options)
                (rove/core/marks:normalize-mark-expr (read-option-value text))))
@@ -86,7 +90,7 @@
           while argument
           for reporter-p = (member argument '("-r" "--reporter") :test #'string=)
           for value-option-p = (member argument '("--marks" "--shard" "--timeout" "--durations"
-                                                "--failed-file" "--rerun" "--bail" "--seed")
+                                                "--failed-file" "--rerun" "--bail" "--seed" "--system")
                                        :test #'string=)
           for value = (when (or reporter-p value-option-p) (pop arguments))
           when (or (null parse-error) (string= argument "--failed-file"))
@@ -117,7 +121,7 @@
     (unless (or parse-error (and target (plusp (length target))))
       (setf parse-error (make-condition 'simple-error
                                        :format-control
-                                       "Missing test target. Supply a system name, .asd file, or .lisp file.")))
+                                       "Missing test target. Supply a system, package, package::name, .asd file, or .lisp file.")))
     (values target colors options parse-error)))
 
 (defun load-system (name)
@@ -127,10 +131,6 @@
 (defun failed-result-p (result)
   (typep result 'rove:failed))
 
-(defun test-system (name)
-  (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :test-op name nil
-                                          (lambda () (asdf:test-system name))))
-
 (defun run-asd (path)
   (let ((name (pathname-name path)))
     (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :load name path
@@ -138,7 +138,7 @@
     (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :load name nil
                                             (lambda () (load-system name)))
     (let ((system (asdf:find-system name)))
-      (test-system name)
+      (rove/core/run::test-system name)
       (unless (gethash (asdf:component-name system) rove/core/suite::*started-systems*)
         (rove:run system)))))
 
@@ -153,36 +153,27 @@
         (when (and suite (rove:suite-tests suite))
           (rove:run-suite suite :style rove:*default-reporter*))))))
 
-(defun run-by-name (name)
-  (let ((system (rove/core/suite::find-test-system name))
-        (empty nil))
-    (handler-bind ((rove/core/suite::no-tests-found
-                     (lambda (condition)
-                       (when (string= (asdf:component-name system)
-                                      (rove/core/suite::no-tests-found-system-name condition))
-                         (setf empty t)))))
-      (rove:run system))
-    (when empty
-      (test-system name))))
+(defun run-target (target system)
+  (cond ((and (not (search "::" target))
+              (or (uiop:string-suffix-p target ".asd")
+                  (uiop:string-suffix-p target ".lisp")))
+         (let ((path (or (uiop:file-exists-p (merge-pathnames target (uiop:getcwd)))
+                         (error "Test file ~S does not exist." target))))
+           (if (uiop:string-suffix-p target ".asd")
+               (run-asd path)
+               (run-lisp path))))
+        (t (rove/core/run::run-by-name
+            target system #'rove:run
+            (lambda (suite) (rove:run-suite suite :style rove:*default-reporter*))))))
 
-(defun run-target (target)
-  (let* ((pathname (pathname target))
-         (type (pathname-type pathname)))
-    (cond ((member type '("asd" "lisp") :test #'equal)
-           (let ((path (or (uiop:file-exists-p (merge-pathnames pathname (uiop:getcwd)))
-                           (error "Test file ~S does not exist." target))))
-             (cond ((equal type "asd") (run-asd path))
-                   (t (run-lisp path)))))
-          (t (run-by-name target)))))
-
-(defun run-target-catching-error (target invocation)
+(defun run-target-catching-error (target system invocation)
   (handler-bind ((rove/core/suite::no-tests-found #'muffle-warning)
                  (error (lambda (condition)
                           (return-from run-target-catching-error
                             (values condition
                                     (when (eq invocation (rove/reporter::enclosing-run-invocation))
                                       rove/core/stats:*stats*))))))
-    (run-target target))
+    (run-target target system))
   (values nil nil))
 
 (defun finish-invocation (target invocation condition interrupted-reporter
@@ -198,7 +189,9 @@
                      (some #'failed-result-p results)
                      (and (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
                           (rove/reporter/jsonl::invocation-plan-mismatch-p invocation)))))
-    (cond ((and unknown-name (or (null condition) failed))
+    (cond ((typep condition 'rove/core/run::no-target-tests)
+           (values 2 condition results))
+          ((and unknown-name (or (null condition) failed))
            (values 2 (make-condition 'simple-error
                                      :format-control "Unknown deftest ~S in rerun file for ~S.~@[ ~A~]"
                                      :format-arguments (list unknown-name target condition))
@@ -218,8 +211,10 @@
              (rove/reporter::finish-report-invocation invocation results))
            (values (if failed 1 0) condition results)))))
 
-(defun test-label (name)
-  (cons (string-downcase (package-name (or (symbol-package name) *package*)))
+(defun test-label (name &optional suite)
+  (cons (if suite
+            (rove/core/suite/package:suite-name suite)
+            (string-downcase (package-name (or (symbol-package name) *package*))))
         (string-downcase (symbol-name name))))
 
 (defun qualified-label (label)
@@ -252,7 +247,8 @@
             (lambda ()
               (rove/core/suite:call-with-run-seed
                (cli-options-seed options)
-               (lambda () (run-target-catching-error target invocation))))))
+               (lambda ()
+                 (run-target-catching-error target (cli-options-system options) invocation))))))
          :rerun (cli-options-rerun options) :list-tests (cli-options-list-tests options)
          :durations (cli-options-durations options) :marks (cli-options-marks options)
          :shard (cli-options-shard options) :shards (cli-options-shards options)
