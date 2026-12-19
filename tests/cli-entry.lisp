@@ -78,8 +78,8 @@
                 "(uiop:symbol-call :rove :run system)"))))
 
 #+(and sbcl unix)
-(defun readme-cli-command ()
-  (let* ((lines (uiop:read-file-lines (asdf:system-relative-pathname "rove" "README.markdown")))
+(defun documented-cli-command ()
+  (let* ((lines (uiop:read-file-lines (asdf:system-relative-pathname "rove" "docs/cli.md")))
          (section (member "### Running from SBCL" lines :test #'equal))
          (block (rest (member "```sh" section :test #'equal)))
          (end (member "```" block :test #'equal)))
@@ -102,7 +102,7 @@
 #+(and sbcl unix)
 (defun capture-cold-cli (cache target &key missing-cli)
   (let* ((registry (unless missing-cli (loaded-source-registry)))
-         (command (readme-cli-command))
+         (command (documented-cli-command))
          (target-start (1+ (position #\Space command :from-end t))))
     (uiop:run-program
      (list "env" "CLAUDECODE=1" "ROVE_AGENT="
@@ -112,7 +112,7 @@
                    `(:source-registry ,@registry :ignore-inherited-configuration))
            "sh" "-c"
            (format nil "~A\"$1\"" (subseq command 0 target-start))
-           "readme-cli" (namestring target))
+           "documented-cli" (namestring target))
      :output :string :error-output :string :ignore-error-status t)))
 
 (defvar *lisp-target-events* nil)

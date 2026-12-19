@@ -117,9 +117,9 @@
            (ok (= 0 (rerun-cli target "--rerun" file)))
            (ok (equal '(:passes :fails) *events*))))))))
 
-(deftest readme-shows-run-and-rerun
-  (let* ((readme (asdf:system-relative-pathname "rove" "README.markdown"))
-         (lines (uiop:read-file-lines readme))
+(deftest cli-docs-show-run-and-rerun
+  (let* ((cli-doc (asdf:system-relative-pathname "rove" "docs/cli.md"))
+         (lines (uiop:read-file-lines cli-doc))
          (run (position "  --eval '(rove/cli:main)' --end-toplevel-options my-app/tests --failed-file failed-tests.txt"
                         lines :test #'equal))
          (rerun (position "  --eval '(rove/cli:main)' --end-toplevel-options my-app/tests --rerun failed-tests.txt"
