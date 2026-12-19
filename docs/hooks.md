@@ -1,4 +1,57 @@
-# Package hooks
+# Test hooks
+
+## System hooks
+
+Use `system-around`, `system-setup`, and `system-teardown` to share a
+fixture across the packages selected from an ASDF system.
+
+```lisp
+(defvar *test-database* nil)
+
+(rove:system-around "myapp/tests" (run)
+  (let ((*test-database* (connect-to-test-database)))
+    (funcall run)))
+
+(rove:system-setup "myapp/tests"
+  (seed-test-database *test-database*))
+
+(rove:system-teardown "myapp/tests"
+  (disconnect-from-database *test-database*))
+```
+
+`system-around` wraps setup, the selected package suites, and teardown.
+These hooks run once per system through the CLI and through `rove:run`,
+`rove:run-suite`, `rove:run-test`, and `rove:run-tests`, including runs that
+select packages or deftests across several targets. A system finishes
+teardown and exits its around hook before the next system enters. If the
+target order or a seed would split a hooked system's suites across other
+systems, Rove runs that system's suites together where its first suite with
+a selected deftest would run, preserving the shuffled deftest order within
+each suite.
+In a package-inferred project, if both a parent and a subsystem define
+hooks, Rove uses the more specific hooks for the subsystem.
+
+Call the zero-argument `run` function exactly once. Rove signals an error
+naming the system if the around hook skips `run`, calls it twice, or returns
+after an error prevented `run` from finishing. If setup or a later step inside
+`run` signals an error that leaves the run, teardown still runs. A later
+definition of the same form replaces the earlier one for that system.
+
+Define the hooks in a file belonging to the named system. For a
+package-inferred system such as `myapp/tests`, this includes dependencies
+under `myapp/tests/`. Loading a hook from a file outside the named system
+signals an error. You can also define hooks at the REPL.
+
+Rove uses hooks whose definitions have already been loaded. A package-inferred
+test file loaded alone runs without the hooks if it does not import the hook
+file. A dynamic `let` binding is visible to tests and package hooks in the
+same thread. It does not reach a thread a test creates itself.
+
+`--list` and selections with no deftests in a system skip its hooks. Calls
+to `rove:run-test` or `rove:run-tests` from a running deftest also skip
+system hooks.
+
+## Package hooks
 
 Use `each-setup` to prepare a fixture before each selected `deftest` in the
 current package and `each-teardown` to clean it up afterward.
@@ -55,6 +108,6 @@ A later definition of any of the four forms replaces the earlier definition in
 that package. Listing tests with `--list` or selecting no tests in a package
 runs none of the four forms.
 
-Top-level `rove:run-test` and `rove:run-tests` use the suite that contains each deftest, including when its name is imported from another package. They run suite setup, teardown, and the same per-test hooks as `rove:run-suite`. `rove:run-tests` keeps the requested order and shares one setup and teardown across consecutive selected tests in the same suite. Filtered tests do not open a suite. Calls from inside a running deftest skip setup, teardown, and per-test hooks.
+Top-level `rove:run-test` and `rove:run-tests` use the suite that contains each deftest, including when its name is imported from another package. They run suite setup, teardown, and the same per-test hooks as `rove:run-suite`. `rove:run-tests` keeps the requested order within each system and shares one setup and teardown across consecutive selected tests in the same suite. Filtered tests do not open a suite. Calls from inside a running deftest skip setup, teardown, and per-test hooks.
 
 Those nested calls also skip `suite-around`.

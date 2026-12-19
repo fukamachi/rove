@@ -2,6 +2,8 @@
   (:use #:cl)
   (:export #:resolve-file
            #:system-files
+           #:system-hook-components
+           #:source-file-packages
            #:system-load-force
            #:*snapshot-compile-outputs*
            #:load-system-for-snapshot-update
@@ -202,6 +204,18 @@ package-inferred system."
 
 (defun system-files (system)
   (mapcar #'asdf:component-pathname (system-source-files system)))
+
+(defun system-hook-components (system)
+  (if (typep system 'asdf:package-inferred-system)
+      (let ((name (asdf:component-name system)))
+        (remove-if-not
+         (lambda (component)
+           (and (typep component 'asdf:cl-source-file)
+                (let ((owner (asdf:component-system component)))
+                  (or (eq owner system)
+                      (system-component-p name (asdf:component-name owner) t)))))
+         (asdf:required-components system :other-systems t)))
+      (component-source-files system)))
 
 (defun matching-source-components (path system)
   (let ((components (component-source-files system)))

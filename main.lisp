@@ -12,6 +12,13 @@
                 #:call-with-run-bail
                 #:call-with-run-seed
                 #:run-system-tests)
+  (:import-from #:rove/core/suite/system
+                #:system-around
+                #:system-setup
+                #:system-teardown
+                #:suite-hook-system
+                #:call-with-system-hooks
+                #:map-system-groups)
   (:import-from #:rove/core/suite/package
                 #:find-test-suite
                 #:call-with-suite-hooks
@@ -52,6 +59,9 @@
            #:run-test
            #:run-tests
            #:run-suite
+           #:system-around
+           #:system-setup
+           #:system-teardown
            #:with-local-envs
            #:*default-reporter*
            #:*default-env*
@@ -122,32 +132,33 @@ randomized run, the third value includes :SEED set to the seed used."))
                    (let ((*test-filter* nil))
                      (funcall test)))))
           (let ((result (if (and suite (not (deftest-withheld-p)))
-                            (call-with-suite-hooks
-                             suite
-                             (lambda () (call-with-suite-test-hooks suite #'run-body)))
+                            (call-with-system-hooks
+                             (suite-hook-system suite)
+                             (lambda ()
+                               (call-with-suite-hooks
+                                suite
+                                (lambda () (call-with-suite-test-hooks suite #'run-body)))))
                             (run-body))))
             (finish-snapshots *stats*)
             (when (some #'snapshot-failure-p (stats-results *stats*))
               (summarize *stats*))
             (values (passedp *stats*) result)))))))
 
-(defun run-test-groups (tests)
-  (call-with-suite
-   (lambda ()
-     (loop while tests
-           for suite = (caar tests)
-           do (cond
-                ((null suite)
-                 (let ((*test-filter* nil))
-                   (funcall (cdr (pop tests)))))
-                ((deftest-withheld-p)
-                 (return))
-                (t
-                 (call-with-suite-hooks
-                  suite
-                  (lambda ()
-                    (loop while (and tests (eq suite (caar tests)) (not (deftest-withheld-p)))
-                          do (call-with-suite-test-hooks suite (cdr (pop tests))))))))))))
+(defun run-test-group (tests)
+  (loop while tests
+     for suite = (caar tests)
+     do (cond
+          ((null suite)
+           (let ((*test-filter* nil))
+             (funcall (cdr (pop tests)))))
+          ((deftest-withheld-p)
+           (return))
+          (t
+           (call-with-suite-hooks
+            suite
+            (lambda ()
+              (loop while (and tests (eq suite (caar tests)) (not (deftest-withheld-p)))
+                    do (call-with-suite-test-hooks suite (cdr (pop tests))))))))))
 
 (defmethod run-tests (test-names &key (style :spec))
   (when *collect-test-suites*
@@ -160,7 +171,14 @@ randomized run, the third value includes :SEED set to the seed used."))
                                 (or (null filter) (funcall filter name)))
                       collect (cons (unless nested (find-test-suite name)) test))))
     (with-reporter style
-      (run-test-groups tests))))
+      (call-with-suite
+       (lambda ()
+         (map-system-groups
+          (lambda (system group)
+            (cond ((null system) (run-test-group group))
+                  ((not (deftest-withheld-p))
+                   (call-with-system-hooks system (lambda () (run-test-group group))))))
+          tests (lambda (entry) (suite-hook-system (car entry)))))))))
 
 (defgeneric run-suite (suite &key style)
   (:method (suite &key (style :spec))
