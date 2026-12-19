@@ -19,6 +19,7 @@
                 #:make-shuffle-state
                 #:shuffle-state-seed
                 #:shuffle-for-run
+                #:*collect-test-suites*
                 #:*target-test-filter*
                 #:*test-filter*
                 #:*before-test-hooks*
@@ -104,44 +105,52 @@
     (when *update-snapshots*
       (load-system-for-snapshot-update system))))
 
+(defun load-system-tests (system)
+  (call-with-system-load-output
+   *stats*
+   (lambda ()
+     (call-with-report-phase *stats* :load (asdf:component-name system) nil
+                             (lambda () (load-test-system system))))))
+
+(defun test-system-suites (system &optional strict-prefix-p)
+  (typecase system
+    (asdf:package-inferred-system
+     (mapcar #'package-suite (inferred-system-packages system strict-prefix-p)))
+    (otherwise (system-suites system))))
+
+(defun run-loaded-system-suites (system suites &optional warn-on-empty)
+  (call-with-system-tests
+   *stats*
+   (lambda ()
+     (let ((system-name (asdf:component-name system))
+           (test-count 0))
+       (system-tests-begin *stats* system)
+       (with-context (context :name system-name :kind :system)
+         (dolist (suite (shuffle-for-run suites))
+           (when (and warn-on-empty suite)
+             (incf test-count (length (suite-tests suite))))
+           (run-suite-tests suite)))
+       (when (and warn-on-empty (zerop test-count))
+         (warn 'no-tests-found :system-name system-name))
+       (system-tests-finish *stats* system)))))
+
 (defgeneric run-system (system)
   (:method ((system symbol))
     (run-system (find-test-system system)))
   (:method ((system string))
     (run-system (find-test-system system)))
   (:method ((system asdf:system))
+    (when *collect-test-suites*
+      (funcall *collect-test-suites* system nil)
+      (return-from run-system (values t nil)))
     (when *started-systems*
       (setf (gethash (asdf:component-name system) *started-systems*) t))
     (let ((warn-on-empty *warn-on-empty-system*)
-          (*warn-on-empty-system* nil)
-          (system-name (asdf:component-name system))
-          (test-count 0))
-      (call-with-system-load-output
-       *stats*
-       (lambda ()
-         (call-with-report-phase *stats* :load system-name nil
-                                 (lambda () (load-test-system system)))))
-
-      (call-with-system-tests
-       *stats*
-       (lambda ()
-         (system-tests-begin *stats* system)
-         (flet ((run-and-count-suite (suite)
-                  (when (and warn-on-empty suite)
-                    (incf test-count (length (suite-tests suite))))
-                  (run-suite-tests suite)))
-           (with-context (context :name system-name :kind :system)
-             (typecase system
-               (asdf:package-inferred-system
-                (let ((packages (inferred-system-packages system (not (null *target-test-filter*)))))
-                  (dolist (package (shuffle-for-run packages))
-                    (run-and-count-suite (package-suite package)))))
-               (otherwise
-                (dolist (suite (shuffle-for-run (system-suites system)))
-                  (run-and-count-suite suite))))))
-         (when (and warn-on-empty (zerop test-count))
-           (warn 'no-tests-found :system-name system-name))
-         (system-tests-finish *stats* system))))))
+          (*warn-on-empty-system* nil))
+      (load-system-tests system)
+      (run-loaded-system-suites system
+                                (test-system-suites system (not (null *target-test-filter*)))
+                                warn-on-empty))))
 
 (defun call-with-suite (function)
   (require-snapshot-update-support (lisp-implementation-type))

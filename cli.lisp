@@ -81,11 +81,16 @@
     (error (condition)
       (error "Invalid ~A value ~S: ~A" option text condition))))
 
+(defun file-target-p (target)
+  (and (not (search "::" target))
+       (or (uiop:string-suffix-p target ".asd")
+           (uiop:string-suffix-p target ".lisp"))))
+
 (defun parse-arguments (arguments)
   (let ((colors rove:*enable-colors*)
         (options (make-cli-options))
         (directory (uiop:getcwd))
-        (target nil)
+        (targets nil)
         (parse-error nil))
     (loop for argument = (pop arguments)
           while argument
@@ -116,16 +121,21 @@
                       (parse-option-value options argument value directory))
                      ((uiop:string-prefix-p "-" argument)
                       (error "Unknown option ~S." argument))
-                     (target
-                      (error "Unexpected argument ~S. Supply one test target." argument))
-                     (t (setf target argument)))
+                     (t (push argument targets)))
                  (error (condition)
                    (unless parse-error (setf parse-error condition)))))
-    (unless (or parse-error (and target (plusp (length target))))
-      (setf parse-error (make-condition 'simple-error
-                                       :format-control
-                                       "Missing test target. Supply a system, package, package::name, .asd file, or .lisp file.")))
-    (values target colors options parse-error)))
+    (setf targets (nreverse targets))
+    (unless parse-error
+      (let ((file (when (cdr targets) (find-if #'file-target-p targets))))
+        (cond ((or (null targets) (equal targets '("")))
+               (setf parse-error (make-condition 'simple-error
+                                                 :format-control
+                                                 "Missing test target. Supply a system, package, package::name, .asd file, or .lisp file.")))
+              (file
+               (setf parse-error (make-condition 'simple-error
+                                                 :format-control "Test file ~S must be the only target."
+                                                 :format-arguments (list file)))))))
+    (values targets colors options parse-error)))
 
 (defun failed-result-p (result)
   (typep result 'rove:failed))
@@ -153,9 +163,7 @@
           (rove:run-suite suite :style rove:*default-reporter*))))))
 
 (defun run-target (target system)
-  (cond ((and (not (search "::" target))
-              (or (uiop:string-suffix-p target ".asd")
-                  (uiop:string-suffix-p target ".lisp")))
+  (cond ((file-target-p target)
          (let ((path (or (uiop:file-exists-p (merge-pathnames target (uiop:getcwd)))
                          (error "Test file ~S does not exist." target))))
            (if (uiop:string-suffix-p target ".asd")
@@ -165,19 +173,31 @@
             target system #'rove:run
             (lambda (suite) (rove:run-suite suite :style rove:*default-reporter*))))))
 
-(defun run-target-catching-error (target system invocation)
+(defun run-targets-catching-error (targets system invocation)
   (handler-bind ((rove/core/suite::no-tests-found #'muffle-warning)
                  (error (lambda (condition)
-                          (return-from run-target-catching-error
+                          (return-from run-targets-catching-error
                             (values condition
                                     (when (eq invocation (rove/reporter::enclosing-run-invocation))
                                       rove/core/stats:*stats*))))))
-    (run-target target system))
+    (if (cdr targets)
+        (rove:with-local-envs rove:*default-env*
+          (let ((run (rove/core/run::resolve-targets targets system)))
+            (rove/ci/github-annotations:call-with-annotation-output
+             (lambda (output)
+               (multiple-value-bind (passed results)
+                   (rove:with-reporter rove:*default-reporter*
+                     (rove/core/snapshot:begin-snapshot-run rove/core/stats:*stats*)
+                     (funcall run))
+                 (declare (ignore passed))
+                 (rove/ci/github-annotations:emit-annotations output results))))))
+        (run-target (first targets) system)))
   (values nil nil))
 
 (defun finish-invocation (target invocation condition interrupted-reporter
                           options allow-empty-p filtered-p unknown-name bailed-p)
-  (let* ((interrupted-run-p
+  (let* ((target-label (let ((*print-pretty* nil)) (prin1-to-string target)))
+         (interrupted-run-p
            (and condition
                 (not (eq interrupted-reporter (rove/reporter::invocation-load-stats invocation)))))
          (interrupted-results
@@ -192,17 +212,17 @@
            (values 2 condition results))
           ((and unknown-name (or (null condition) failed))
            (values 2 (make-condition 'simple-error
-                                     :format-control "Unknown deftest ~S in rerun file for ~S.~@[ ~A~]"
-                                     :format-arguments (list unknown-name target condition))
+                                     :format-control "Unknown deftest ~S in rerun file for ~A.~@[ ~A~]"
+                                     :format-arguments (list unknown-name target-label condition))
                    results))
           ((and condition (not failed))
            (values 2 condition results))
           ((rove/core/run::no-run-results-p results failed allow-empty-p)
            (values 2 (make-condition 'simple-error
                                      :format-control (if filtered-p
-                                                         "No tests match the selection for ~S."
-                                                         "No tests found for ~S.")
-                                     :format-arguments (list target))))
+                                                         "No tests match the selection for ~A."
+                                                         "No tests found for ~A.")
+                                     :format-arguments (list target-label))))
           (t
            (unless (or (cli-options-list-tests options)
                        (cli-options-failed-file options)
@@ -235,7 +255,7 @@
   (dolist (entry durations)
     (emit-test-record invocation stream (car entry) "duration" (cdr entry))))
 
-(defun run-selected-target (target invocation options stream)
+(defun run-selected-targets (targets invocation options stream)
   (let ((rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*)))
     (multiple-value-bind (condition interrupted-reporter info)
         (rove/core/run::call-with-run-options
@@ -248,7 +268,7 @@
               (rove/core/suite:call-with-run-seed
                (cli-options-seed options)
                (lambda ()
-                 (run-target-catching-error target (cli-options-system options) invocation))))))
+                 (run-targets-catching-error targets (cli-options-system options) invocation))))))
          :rerun (cli-options-rerun options) :list-tests (cli-options-list-tests options)
          :durations (cli-options-durations options) :marks (cli-options-marks options)
          :shard (cli-options-shard options) :shards (cli-options-shards options)
@@ -259,13 +279,14 @@
               (emit-test-record invocation stream label "test"))
             (emit-durations invocation stream (getf info :durations))
             (multiple-value-bind (status condition results)
-                (finish-invocation target invocation condition interrupted-reporter options
+                (finish-invocation (if (cdr targets) targets (first targets))
+                                   invocation condition interrupted-reporter options
                                    (getf info :allow-empty-p) (getf info :filtered-p)
                                    (getf info :unknown-rerun-name) (getf info :stopped-after))
               (values status condition results info)))
         (error (condition) (values 2 condition nil info))))))
 
-(defun run-invocation (target invocation parse-error options stream)
+(defun run-invocation (targets invocation parse-error options stream)
   (rove/reporter::call-with-report-invocation
    invocation
    (lambda ()
@@ -275,7 +296,7 @@
        (multiple-value-bind (status condition results run-info)
            (cond (parse-error (values 2 parse-error))
                  (t (handler-case
-                        (run-selected-target target invocation options stream)
+                        (run-selected-targets targets invocation options stream)
                       (error (condition) (values 2 condition)))))
          (handler-case
              (rove/core/run::write-failed-file (cli-options-failed-file options) status condition results
@@ -311,7 +332,7 @@
         (rove/core/suite::*verbose-system-load* t))
     (multiple-value-bind (status condition run-info)
         (handler-case
-            (multiple-value-bind (target rove:*enable-colors* options parse-error)
+            (multiple-value-bind (targets rove:*enable-colors* options parse-error)
                 (parse-arguments arguments)
               (when (and parse-error (not (eq rove:*default-reporter* :jsonl)))
                 (rove/core/run::write-failed-file (cli-options-failed-file options) 2 parse-error nil nil)
@@ -329,7 +350,7 @@
                        (make-instance 'rove/reporter::report-invocation
                                       :run-style rove:*default-reporter*
                                       :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))
-              (run-invocation target invocation parse-error options *standard-output*))
+              (run-invocation targets invocation parse-error options *standard-output*))
           (error (condition)
             (values 2 condition)))
       (let ((stopped-after (getf run-info :stopped-after))

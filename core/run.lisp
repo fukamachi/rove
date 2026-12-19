@@ -5,6 +5,7 @@
   (:import-from #:rove/core/stats)
   (:import-from #:rove/core/suite)
   (:import-from #:rove/core/suite/file)
+  (:import-from #:rove/core/snapshot)
   (:import-from #:rove/core/suite/package)
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet))
@@ -190,9 +191,14 @@
       (funcall test-op (asdf:component-name system)))))
 
 (define-condition no-target-tests (error)
-  ((target :initarg :target :reader missing-test-target))
+  ((target :initarg :target :reader missing-test-target)
+   (cause :initarg :cause :initform nil :reader missing-test-target-cause))
   (:report (lambda (condition stream)
-             (format stream "No tests found for ~S." (missing-test-target condition)))))
+             (let ((target (missing-test-target condition))
+                   (cause (missing-test-target-cause condition)))
+               (if cause
+                   (format stream "Cannot resolve test target ~S: ~A" target cause)
+                   (format stream "No tests found for ~S." target))))))
 
 (defun load-system-definition (path)
   (let ((path (or (uiop:file-exists-p (merge-pathnames path (uiop:getcwd)))
@@ -244,7 +250,7 @@
     (unless matched-p
       (error 'no-target-tests :target target))))
 
-(defun run-by-name (target system-option run-system run-suite)
+(defun run-by-name (target system-option run-system run-suite &optional (test-op #'test-system))
   (let* ((separator (search "::" target))
          (package-name (subseq target 0 separator))
          (test-name (when separator (string-downcase (subseq target (+ separator 2)))))
@@ -252,7 +258,7 @@
          (exact-system (unless wildcard-start
                          (rove/core/suite::find-test-system package-name nil))))
     (cond ((and exact-system (null separator))
-           (run-named-system exact-system run-system))
+           (run-named-system exact-system run-system test-op))
           (t
            (let* ((direct-system (or exact-system (test-package-system package-name wildcard-start)))
                   (system (or direct-system (fallback-test-system system-option))))
@@ -266,5 +272,86 @@
                     (run-named-system system run-system
                                       (lambda (name)
                                         (rove/core/suite/file::call-with-fresh-asdf-cache
-                                         (lambda () (test-system name)))))))
+                                         (lambda () (funcall test-op name)))))))
               run-suite))))))
+
+(defun ordered-target-suites (groups)
+  (let ((seen (make-hash-table :test 'eq))
+        (systems (sort (loop for system being the hash-key of groups when system collect system)
+                       #'string< :key #'asdf:component-name)))
+    (loop for system in (append systems (list nil))
+          for selected = (gethash system groups)
+          for suites = (if system
+                           (rove/core/suite::test-system-suites system)
+                           (sort selected #'string< :key #'rove/core/suite/package:suite-name))
+          for ordered = (loop for suite in suites
+                              when (and (member suite selected) (not (gethash suite seen)))
+                                collect suite and do (setf (gethash suite seen) t))
+          when ordered collect (cons system ordered))))
+
+(defun resolve-targets (targets system-option)
+  (let ((loaded (make-hash-table :test 'eq))
+        (delegated (make-hash-table :test 'equal))
+        (groups (make-hash-table :test 'eq))
+        (selected-tests (make-hash-table :test 'eq))
+        (matched-p nil)
+        (compile-outputs (when rove/core/snapshot:*update-snapshots*
+                           (make-hash-table :test 'equal))))
+    (labels ((collect-suite (system suite)
+               (dolist (name (rove/core/suite/package:suite-tests suite))
+                 (when (or (null rove/core/suite/package::*target-test-filter*)
+                           (funcall rove/core/suite/package::*target-test-filter* name suite))
+                   (setf matched-p t)
+                   (pushnew suite (gethash system groups))
+                   (pushnew name (gethash suite selected-tests)))))
+             (collect-suites (system suite)
+               (cond (system
+                      (unless (gethash system loaded)
+                        (rove/core/suite::load-system-tests system)
+                        (setf (gethash system loaded) t))
+                      (let ((suites (rove/core/suite::test-system-suites
+                                     system (not (null rove/core/suite/package::*target-test-filter*)))))
+                        (dolist (suite suites)
+                          (when suite (collect-suite system suite)))
+                        (unless (some (lambda (suite)
+                                        (and suite (rove/core/suite/package:suite-tests suite)))
+                                      suites)
+                          (warn 'rove/core/suite::no-tests-found
+                                :system-name (asdf:component-name system)))))
+                     (t (collect-suite nil suite))))
+             (collect-test-op (name)
+               (multiple-value-bind (visits cached-p) (gethash name delegated)
+                 (cond (cached-p
+                        (dolist (visit visits)
+                          (apply #'collect-suites visit)))
+                       (t
+                        (let ((rove/core/suite/package::*collect-test-suites*
+                                (lambda (system suite)
+                                  (push (list system suite) visits)
+                                  (collect-suites system suite))))
+                          (test-system name))
+                        (setf (gethash name delegated) (nreverse visits)))))))
+      (let ((rove/core/suite/package::*collect-test-suites* #'collect-suites)
+            (rove/core/suite/file::*snapshot-compile-outputs* compile-outputs))
+        (dolist (target targets)
+          (setf matched-p nil)
+          (handler-case
+              (run-by-name target system-option #'rove/core/suite:run-system
+                           #'rove/core/suite:run-suite-tests #'collect-test-op)
+            (no-target-tests (condition) (error condition))
+            (error (condition) (error 'no-target-tests :target target :cause condition)))
+          (unless matched-p
+            (error 'no-target-tests :target target)))))
+    (let ((ordered (ordered-target-suites groups)))
+      (lambda ()
+        (let ((rove/core/suite/file::*snapshot-compile-outputs* compile-outputs)
+              (rove/core/suite/package::*target-test-filter*
+                (lambda (name suite) (member name (gethash suite selected-tests)))))
+          (rove/core/suite::call-with-suite
+           (lambda ()
+             (dolist (group (rove/core/suite:shuffle-for-run ordered))
+               (destructuring-bind (system . suites) group
+                 (if system
+                     (rove/core/suite::run-loaded-system-suites system suites)
+                     (dolist (suite (rove/core/suite:shuffle-for-run suites))
+                       (rove/core/suite:run-suite-tests suite))))))))))))

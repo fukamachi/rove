@@ -12,6 +12,7 @@
                 #:call-with-run-seed
                 #:run-system-tests)
   (:import-from #:rove/core/suite/package
+                #:*collect-test-suites*
                 #:*target-test-filter*
                 #:*test-filter*
                 #:*shard*
@@ -103,7 +104,8 @@ randomized run, the third value includes :SEED set to the seed used."))
 
 (defmethod run-test (test-name &key (style :spec))
   (let ((test (ensure-test test-name)))
-    (when (or *target-test-filter*
+    (when (or *collect-test-suites*
+              *target-test-filter*
               (and *test-filter* (not (funcall *test-filter* test-name))))
       (return-from run-test (values t nil)))
     (with-reporter style
@@ -118,6 +120,8 @@ randomized run, the third value includes :SEED set to the seed used."))
                 result)))))
 
 (defmethod run-tests (test-names &key (style :spec))
+  (when *collect-test-suites*
+    (return-from run-tests (values t nil)))
   (let* ((filter *test-filter*)
          (tests (loop for name in test-names
                       for test = (ensure-test name)
@@ -129,6 +133,8 @@ randomized run, the third value includes :SEED set to the seed used."))
 
 (defgeneric run-suite (suite &key style)
   (:method (suite &key (style :spec))
+    (when *collect-test-suites*
+      (return-from run-suite (run-suite-tests suite)))
     (with-reporter style
       (begin-snapshot-run *stats*)
       (run-suite-tests suite))))
@@ -142,6 +148,10 @@ randomized run, the third value includes :SEED set to the seed used."))
   (check-type durations (or null (integer 0)))
   (check-type list boolean)
   (check-shard shard shards)
+  (when *collect-test-suites*
+    (with-local-envs env
+      (mapc #'run-system (uiop:ensure-list target)))
+    (return-from run (values t nil)))
   (let* ((selecting (or rerun list))
          (marks (and marks (normalize-mark-expr marks)))
          (*mark-expr* (unless selecting marks))
