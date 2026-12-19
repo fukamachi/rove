@@ -187,6 +187,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   (pushnew name (slot-value (package-suite *package*) '%tests)
            :test 'eq)
   (setf (get name 'test) test-fn)
+  (setf (get name 'test-load-pathname) *load-pathname*)
   (set-test-definition definition name)
   (when *load-pathname*
     (record-file-test-package *load-pathname* *package*))
@@ -196,6 +197,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defun remove-test (name)
   (remprop name 'test)
+  (remprop name 'test-load-pathname)
   (set-test-definition nil name)
   (values))
 

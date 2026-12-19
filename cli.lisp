@@ -2,6 +2,7 @@
   (:use #:cl)
   (:import-from #:rove)
   (:import-from #:rove/core/suite/package)
+  (:import-from #:rove/core/suite/file)
   (:import-from #:rove/core/suite)
   (:import-from #:rove/core/snapshot)
   (:import-from #:rove/core/stats)
@@ -151,16 +152,62 @@
       (unless (gethash (asdf:component-name system) rove/core/suite::*started-systems*)
         (rove:run system)))))
 
-(defun run-lisp (path)
-  (let ((packages (rove/core/stats:call-with-report-phase
-                   rove/core/stats:*stats* :load (namestring path) path
-                   (lambda ()
-                     (let ((*package* (find-package :cl-user)))
-                       (rove/core/suite/package:load-test-file-packages path))))))
-    (dolist (package (rove/core/suite:shuffle-for-run packages))
-      (let ((suite (rove:find-suite package)))
-        (when (and suite (rove:suite-tests suite))
-          (rove:run-suite suite :style rove:*default-reporter*))))))
+(defun find-lisp-target-system (option)
+  (if (uiop:string-suffix-p option ".asd")
+      (rove/core/suite::find-test-system (rove/core/run::load-system-definition option))
+      (or (rove/core/suite::find-test-system option nil)
+          (let ((definition (make-pathname :name (asdf:primary-system-name (string-downcase option))
+                                           :type "asd" :defaults (uiop:getcwd))))
+            (when (probe-file definition)
+              (rove/core/run::load-system-definition definition))
+            (rove/core/suite::find-test-system option)))))
+
+(defun lisp-target-component (path system-option)
+  (let* ((system (when system-option (find-lisp-target-system system-option)))
+         (definition (if system
+                         (asdf:system-source-file system)
+                         (rove/core/run::single-system-definition)))
+         (path (truename path))
+         (component (when system
+                      (rove/core/suite/file::system-source-component path system))))
+    (cond (component (values component system))
+          (definition
+           (unless system
+             (rove/core/run::load-system-definition definition))
+           (let ((component (rove/core/suite/file::project-source-component
+                             path (truename definition))))
+             (when component
+               (values component (asdf:component-system component))))))))
+
+(defun run-lisp-suites (packages)
+  (dolist (package (rove/core/suite:shuffle-for-run packages))
+    (let ((suite (rove:find-suite package)))
+      (when (and suite (rove:suite-tests suite))
+        (rove:run-suite suite :style rove:*default-reporter*)))))
+
+(defun run-system-lisp (component system)
+  (rove/core/suite::load-system-tests system)
+  (let* ((files (cons (asdf:component-pathname component)
+                      (asdf:input-files (asdf:make-operation 'asdf:load-op) component)))
+         (packages (rove/core/suite/file::ordered-packages
+                    (mapcar #'rove/core/suite/file::file-test-packages files)))
+         (rove/core/suite/package::*target-test-filter*
+           (lambda (name suite)
+             (declare (ignore suite))
+             (member (get name 'rove/core/suite/package::test-load-pathname)
+                     files :test #'equal))))
+    (run-lisp-suites packages)))
+
+(defun run-lisp (path system-option)
+  (multiple-value-bind (component system) (lisp-target-component path system-option)
+    (if component
+        (run-system-lisp component system)
+        (run-lisp-suites
+         (rove/core/stats:call-with-report-phase
+          rove/core/stats:*stats* :load (namestring path) path
+          (lambda ()
+            (let ((*package* (find-package :cl-user)))
+              (rove/core/suite/package:load-test-file-packages path))))))))
 
 (defun run-target (target system)
   (cond ((file-target-p target)
@@ -168,7 +215,7 @@
                          (error "Test file ~S does not exist." target))))
            (if (uiop:string-suffix-p target ".asd")
                (run-asd path)
-               (run-lisp path))))
+               (run-lisp path system))))
         (t (rove/core/run::run-by-name
             target system #'rove:run
             (lambda (suite) (rove:run-suite suite :style rove:*default-reporter*))))))

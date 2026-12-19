@@ -203,6 +203,35 @@ package-inferred system."
 (defun system-files (system)
   (mapcar #'asdf:component-pathname (system-source-files system)))
 
+(defun matching-source-components (path system)
+  (let ((components (component-source-files system)))
+    (when (typep system 'asdf:package-inferred-system)
+      (setf components (append components (system-source-files system))))
+    (remove-if-not (lambda (component)
+                     (equal path (probe-file (asdf:component-pathname component))))
+                   components)))
+
+(defun unique-source-component (path components)
+  (let ((components (remove-duplicates components)))
+    (when (cdr components)
+      (error "Multiple systems contain ~A: ~{~A~^, ~}."
+             path (mapcar (lambda (component)
+                            (asdf:component-name (asdf:component-system component)))
+                          components)))
+    (first components)))
+
+(defun system-source-component (path system)
+  (unique-source-component path (matching-source-components path system)))
+
+(defun project-source-component (path definition)
+  (unique-source-component
+   path
+   (loop for name in (asdf:registered-systems)
+         for system = (asdf:registered-system name)
+         for source = (asdf:system-source-file system)
+         when (and source (equal definition (probe-file source)))
+           append (matching-source-components path system))))
+
 (defvar *file-package*
   (make-hash-table :test 'equal))
 
@@ -241,15 +270,18 @@ package-inferred system."
       (setf (file-registration-test-packages registration)
             (append packages (list package))))))
 
+(defun file-test-packages (file)
+  (let ((registration (file-registration file)))
+    (when registration
+      (file-registration-test-packages registration))))
+
 (defun source-file-packages (component)
   (let* ((source (asdf:component-pathname component))
          (outputs (asdf:output-files (asdf:make-operation 'asdf:compile-op) component))
          (test-packages
            (remove-duplicates
-            (loop for file in (cons source outputs)
-                  for registration = (file-registration file)
-                  when registration
-                    append (file-registration-test-packages registration))
+            (mapcan (lambda (file) (copy-list (file-test-packages file)))
+                    (cons source outputs))
             :from-end t)))
     (if (cdr test-packages)
         test-packages
