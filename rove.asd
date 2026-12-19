@@ -49,6 +49,7 @@
                "rove/tests/installer-fixes"
                "rove/tests/current-behavior"
                "rove/tests/run-test-hooks"
+               "rove/tests/suite-around"
                "rove/tests/cheaper-ok"
                "rove/tests/drop-cl-ppcre"
                "rove/tests/drop-dissect"
