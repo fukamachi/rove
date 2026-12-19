@@ -38,7 +38,6 @@
                 #:call-with-annotation-output
                 #:emit-annotations)
   (:import-from #:uiop)
-  (:import-from #:cl-ppcre)
   (:export #:run
            #:run*
            #:run-test
@@ -156,18 +155,37 @@ randomized run, the third value includes :SEED set to the seed used."))
 
 (defun compile-wild-card (pattern)
   (check-type pattern string)
-  (let* ((regex-string
-           (format nil "^~{~A~}$"
-                   (mapcar (lambda (part)
-                             (if (string= "*" part)
-                                 ".*"
-                                 (ppcre:quote-meta-chars part)))
-                           (ppcre:split "(\\*)" pattern :with-registers-p t))))
-         (re (ppcre:create-scanner regex-string)))
+  (let ((pattern (copy-seq pattern))
+        (pattern-length (length pattern)))
     (lambda (value)
       (check-type value string)
-      (and (ppcre:scan re value)
-           t))))
+      (loop with pattern-index = 0
+            with value-index = 0
+            with after-star = nil
+            with star-end = 0
+            with value-length = (length value)
+            for token = (when (< pattern-index pattern-length)
+                          (char pattern pattern-index))
+            for character = (when (< value-index value-length)
+                              (char value value-index))
+            do (cond
+                 ((and (null token)
+                       (or (null character)
+                           (and (eql character #\Newline)
+                                (= (1+ value-index) value-length))))
+                  (return t))
+                 ((eql token #\*)
+                  (setf after-star (incf pattern-index)
+                        star-end value-index))
+                 ((and token (eql token character))
+                  (incf pattern-index)
+                  (incf value-index))
+                 ((and after-star
+                       (< star-end value-length)
+                       (char/= (char value star-end) #\Newline))
+                  (setf pattern-index after-star
+                        value-index (incf star-end)))
+                 (t (return nil)))))))
 
 (defun run* (target-pattern &rest args &key style env marks shard shards bail seed)
   (declare (ignore style env marks shard shards bail seed))
@@ -175,7 +193,7 @@ randomized run, the third value includes :SEED set to the seed used."))
                           (string target-pattern)
                           (symbol (let ((*print-case* :downcase))
                                     (princ-to-string target-pattern))))))
-    (let* ((pattern-main-part (first (ppcre:split "\\*" target-pattern :limit 2)))
+    (let* ((pattern-main-part (subseq target-pattern 0 (position #\* target-pattern)))
            (pattern-/-pos (position #\/ pattern-main-part :from-end t)))
       (or (asdf:find-system pattern-main-part nil)
           (asdf:find-system (subseq target-pattern 0 pattern-/-pos) nil)))
