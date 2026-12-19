@@ -9,14 +9,22 @@
            #:stats-context
            #:stats-context-labels
            #:stats-results
+           #:stats-snapshot-run
+           #:reclassify-results
+           #:report-resolved-snapshot
            #:stats-passed-tests
            #:stats-failed-tests
            #:stats-pending-tests
            #:context-test-count
            #:record
+           #:call-with-report-phase
            #:plan
            #:test-begin
            #:test-finish
+           #:*bail-state*
+           #:make-bail-state
+           #:stopped-after
+           #:deftest-withheld-p
            #:passedp
            #:with-context
            #:suite-begin
@@ -40,6 +48,13 @@
             :accessor stats-pending-tests)
    (results :initform '()
             :accessor stats-results)
+   (snapshot-run :initform nil
+                 :accessor stats-snapshot-run)
+   (deferred-failing :initform nil
+                     :accessor stats-deferred-failing-p)
+   (expect-failure :initarg :expect-failure
+                   :initform nil
+                   :reader stats-expect-failure-p)
    (plan :initarg :plan
          :initform nil
          :accessor stats-plan)
@@ -47,6 +62,10 @@
    (name :initarg :name
          :initform nil
          :accessor stats-name)
+
+   (kind :initarg :kind
+         :initform nil
+         :reader stats-kind)
 
    ;; TODO: lock
    (contexts :initform nil)))
@@ -88,13 +107,40 @@
        (length (stats-passed-tests context))
        (length (stats-pending-tests context)))))
 
-(defun new-context (stats test-name)
-  (let ((context (make-instance 'stats :name test-name)))
+(defun new-context (stats test-name kind expect-failure)
+  (let ((context (make-instance 'stats :name test-name :kind kind
+                                        :expect-failure expect-failure)))
     (push context (slot-value stats 'contexts))
     context))
 
 (defun leave-context (stats)
   (pop (slot-value stats 'contexts)))
+
+(defun capture-value (value)
+  (handler-case
+      (let ((*package* (find-package :cl-user))
+            (*print-circle* t)
+            (*print-pretty* t)
+            (*print-length* nil)
+            (*print-level* nil)
+            (*print-lines* nil))
+        (format nil "~W" value))
+    (error () "<could not be printed>")))
+
+(defun capture-arguments (arguments)
+  (loop for (form . value) in arguments
+        unless (constantp form)
+          collect (cons form (capture-value value))))
+
+(defun capture-assertion-p (class context)
+  (or (subtypep class 'failed-assertion)
+      (and (stats-expect-failure-p context)
+           (subtypep class 'passed-assertion))))
+
+(defgeneric call-with-report-phase (stats phase target file function)
+  (:method (stats phase target file function)
+    (declare (ignore stats phase target file))
+    (funcall function)))
 
 (defgeneric record (stats object)
   (:method ((stats stats) (object passed))
@@ -108,6 +154,15 @@
     (push object (stats-results (stats-context stats))))
   (:method ((stats null) object)
     (declare (ignore object))))
+
+(defmethod record :before ((stats stats) (assertion assertion))
+  (when (and (null (assertion-captures assertion))
+             (assertion-args assertion)
+             (capture-assertion-p (class-of assertion) (stats-context stats)))
+    (setf (rove/core/result::stored-assertion-captures assertion)
+          (capture-arguments (mapcar #'cons
+                                    (assertion-args assertion)
+                                    (assertion-values assertion))))))
 
 (defun plan (count)
   (check-type count integer)
@@ -129,31 +184,128 @@
                  (length (stats-passed-tests stats))
                  (length (stats-pending-tests stats)))))))
 
-(defmacro with-context ((context &key name description) &body body)
-  (let ((passedp (gensym "PASSEDP"))
-        (test (gensym "TEST")))
-    `(let ((,context (new-context *stats* ,name)))
+(defun calc-duration (start)
+  (truncate (- (get-internal-real-time) start)
+            (/ internal-time-units-per-second 1000)))
+
+(defvar *deftest-finished-hook* nil)
+
+(defstruct (bail-state (:constructor make-bail-state (limit)))
+  (limit 1 :type (integer 1))
+  (failures 0 :type (integer 0))
+  (withheld-p nil :type boolean))
+
+(defvar *bail-state* nil)
+
+(defun stopped-after ()
+  (when (and *bail-state* (bail-state-withheld-p *bail-state*))
+    (bail-state-limit *bail-state*)))
+
+(defun deftest-withheld-p ()
+  (when (and *bail-state*
+             (<= (bail-state-limit *bail-state*) (bail-state-failures *bail-state*)))
+    (setf (bail-state-withheld-p *bail-state*) t)))
+
+(defun finish-context (stats name description definition duration)
+  (let* ((context (stats-context stats))
+         (test (make-instance (if (passedp context) 'passed-test 'failed-test)
+                              :name name
+                              :description description
+                              :definition definition
+                              :kind (stats-kind context)
+                              :plan (stats-plan context)
+                              :deferred-failing (stats-deferred-failing-p context)
+                              :duration duration
+                              :results (reverse (stats-results context))
+                              :passed (passed-tests context)
+                              :failed (failed-tests context)
+                              :pending (pending-tests context))))
+    (leave-context stats)
+    (when (and definition *bail-state* (typep test 'failed-test))
+      (incf (bail-state-failures *bail-state*)))
+    (when (and definition *deftest-finished-hook*)
+      (funcall *deftest-finished-hook* test))
+    (record stats test)))
+
+(defmacro with-context ((context &key name description definition kind expect-failure) &body body)
+  (let ((start (gensym "START")))
+    `(let ((,start (get-internal-real-time))
+           (,context (new-context *stats* ,name ,kind ,expect-failure)))
        (declare (ignorable ,context))
        (unwind-protect (progn ,@body)
-         (let* ((,context (stats-context *stats*))
-                (,passedp (and (= 0 (length (stats-failed-tests ,context)))
-                               (or (null (stats-plan ,context))
-                                   (= (stats-plan ,context)
-                                      (+ (length (stats-failed-tests ,context))
-                                         (length (stats-passed-tests ,context))
-                                         (length (stats-pending-tests ,context)))))))
-                (,test
-                  (make-instance (if ,passedp
-                                     'passed-test
-                                     'failed-test)
-                                 :name ,name
-                                 :description ,description
-                                 :plan (stats-plan ,context)
-                                 :passed (coerce (stats-passed-tests (stats-context *stats*)) 'list)
-                                 :failed (coerce (stats-failed-tests (stats-context *stats*)) 'list)
-                                 :pending (coerce (stats-pending-tests (stats-context *stats*)) 'list))))
-           (leave-context *stats*)
-           (record *stats* ,test))))))
+         (finish-context *stats* ,name ,description ,definition
+                         (calc-duration ,start))))))
+
+(defun finish-failing (context)
+  (when (some (lambda (result) (typep result 'rove/core/result::provisional-assertion))
+              (stats-results context))
+    (setf (stats-deferred-failing-p context) t)
+    (return-from finish-failing nil))
+  (let ((unexpected-passes (passed-tests context))
+        (results (remove-if (lambda (result) (typep result 'failed))
+                            (stats-results context)))
+        (*suppress-assertion-printing* t))
+    (setf (stats-passed-tests context) (make-array 0 :adjustable t :fill-pointer 0)
+          (stats-failed-tests context) (make-array 0 :adjustable t :fill-pointer 0)
+          (stats-results context) (remove-if-not (lambda (result) (typep result 'pending))
+                                                 results))
+    (dolist (assertion unexpected-passes)
+      (change-class assertion 'failed-assertion)
+      (setf (slot-value assertion 'rove/core/result::desc)
+            (format nil "Expected to fail: ~A" (assertion-description assertion)))
+      (record *stats* assertion))
+    (setf (stats-results context) results)
+    nil))
+
+(defun resolve-failing-results (results)
+  (loop for result in results
+        unless (typep result 'failed)
+          collect (if (typep result 'passed-assertion)
+                      (let ((description (assertion-description result)))
+                        (change-class result 'failed-assertion
+                                      :desc (format nil "Expected to fail: ~A" description)))
+                      result)))
+
+(defun reclassify-test (object changed)
+  (when (typep object 'test)
+    (let ((results (test-results object))
+          (deferred (rove/core/result::test-deferred-failing-p object))
+          (plan (rove/core/result::test-plan object)))
+      (dolist (result results)
+        (reclassify-test result changed))
+      (when (or deferred (some (lambda (result) (gethash result changed)) results))
+        (when deferred
+          (setf results (resolve-failing-results results)))
+        (let ((failed (remove-if-not (lambda (result) (typep result 'failed)) results)))
+          (change-class object
+                        (if (or failed (and plan (/= plan (length results))))
+                            'failed-test
+                            'passed-test)
+                        :results results
+                        :failed failed
+                        :passed (remove-if-not (lambda (result) (typep result 'passed)) results)
+                        :pending (remove-if-not (lambda (result) (typep result 'pending)) results)
+                        :deferred-failing nil))
+        (setf (gethash object changed) t)))))
+
+(defun reclassify-results (stats changed)
+  (let ((results (stats-results stats)))
+    (dolist (result results)
+      (reclassify-test result changed))
+    (when (some (lambda (result) (gethash result changed)) results)
+      (setf (fill-pointer (stats-passed-tests stats)) 0
+            (fill-pointer (stats-failed-tests stats)) 0
+            (fill-pointer (stats-pending-tests stats)) 0)
+      (dolist (result (reverse results))
+        (vector-push-extend result
+                            (etypecase result
+                              (passed (stats-passed-tests stats))
+                              (failed (stats-failed-tests stats))
+                              (pending (stats-pending-tests stats))))))))
+
+(defgeneric report-resolved-snapshot (stats assertion)
+  (:method (stats assertion)
+    (declare (ignore stats assertion))))
 
 (defgeneric suite-begin (stats suite-name)
   (:method (stats suite-name)
@@ -188,6 +340,9 @@
 
 (defun toplevel-stats-p (stats)
   (null (slot-value stats 'contexts)))
+
+(defun deftest-context-p (stats)
+  (and stats (find :deftest (slot-value stats 'contexts) :key #'stats-kind)))
 
 (defun all-failed-assertions (stats)
   (loop for context in (cons stats

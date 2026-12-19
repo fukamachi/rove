@@ -36,6 +36,11 @@
   (or (char= char #\Newline)
       (char= char #\Linefeed)))
 
+(defun write-indentation (stream)
+  (write-string
+   (make-string (stream-indent-level stream) :initial-element #\Space)
+   (stream-real-stream stream)))
+
 (defmethod stream-write-char ((stream indent-stream) char)
   (cond
     ((new-line-char-p char)
@@ -43,9 +48,7 @@
      (setf (stream-fresh-line-p stream) t)
      (setf (indent-stream-line-column stream) 0))
     ((stream-fresh-line-p stream)
-     (write-string
-      (make-string (stream-indent-level stream) :initial-element #\Space)
-      (stream-real-stream stream))
+     (write-indentation stream)
      (write-char char (stream-real-stream stream))
      (setf (stream-fresh-line-p stream) nil)
      (setf (indent-stream-line-column stream) (1+ (stream-indent-level stream))))
@@ -60,6 +63,27 @@
 
 (defmethod stream-start-line-p ((stream indent-stream))
   (stream-fresh-line-p stream))
+
+(defmethod stream-write-string ((stream indent-stream) string &optional (start 0) end)
+  (let ((end (or end (length string))))
+    (loop while (< start end)
+          do (let ((line-end (or (position-if #'new-line-char-p string
+                                             :start start :end end)
+                                 end)))
+               (when (< start line-end)
+                 (let ((column (stream-line-column stream)))
+                   (when (stream-fresh-line-p stream)
+                     (write-indentation stream))
+                   (write-string string (stream-real-stream stream)
+                                 :start start :end line-end)
+                   (setf (stream-fresh-line-p stream) nil
+                         (indent-stream-line-column stream)
+                         (+ column (- line-end start)))))
+               (setf start line-end)
+               (when (< start end)
+                 (stream-write-char stream (char string start))
+                 (incf start)))))
+  string)
 
 (defmethod stream-finish-output ((stream indent-stream))
   (stream-finish-output (stream-real-stream stream)))

@@ -4,8 +4,7 @@
                 #:format-value-diff
                 #:maybe-value-diff)
   (:import-from #:rove/reporter/junit
-                #:write-junit-report
-                #:junit-reporter)
+                #:write-junit-report)
   (:import-from #:rove/core/stats
                 #:*stats*
                 #:stats
@@ -97,12 +96,22 @@ Returns the failed assertions it recorded."
                  (lambda () (let ((*debug-on-error* nil)) (ok (equal (error "boom") 1)))))))
     (ng (assertion-diff (first failed)) "errors carry no left/right")))
 
+(defun call-as-top-level-run (function)
+  "Run FUNCTION as its own top-level run, not under the run of this suite,
+which may have chosen another reporter."
+  (let ((*stats* nil)
+        (rove/reporter::*report-invocation* nil))
+    (funcall function)))
+
 (defun run-sample-junit ()
   (let ((path (merge-pathnames (format nil "rove-junit-~D.xml" (get-universal-time))
                                (uiop:temporary-directory))))
     (unwind-protect
          (progn
-           (run :rove/tests/report-sample :style :none :junit-file path)
+           (call-as-top-level-run
+            (lambda ()
+              (let ((*report-stream* (make-broadcast-stream)))
+                (run :rove/tests/report-sample :style :none :junit-file path))))
            (uiop:read-file-string path))
       (uiop:delete-file-if-exists path))))
 
@@ -127,8 +136,9 @@ Returns the failed assertions it recorded."
         "plan mismatch in nested testing is a failure")))
 
 (deftest junit-style-prints-xml
-  (let ((xml (with-output-to-string (*standard-output*)
-               (run :rove/tests/report-sample :style :junit))))
+  (let ((xml (with-output-to-string (*report-stream*)
+               (call-as-top-level-run
+                (lambda () (run :rove/tests/report-sample :style :junit))))))
     (ok (eql 0 (search "<?xml" xml)) "diag is not printed before the XML")
     (ok (search "name=\"sample-fail\"" xml))
     (ok (search (format nil "<system-out>note &lt;1&gt;~%</system-out>") xml)
@@ -139,12 +149,10 @@ Returns the failed assertions it recorded."
         "in its own testcase")))
 
 (deftest junit-xml-escaping
-  (let ((reporter (make-instance 'junit-reporter :stream (make-broadcast-stream))))
-    (rove/core/stats:record reporter
-                            (make-instance 'rove/core/result:passed-test
-                                           :name (format nil "a<b>&\"c\"~C~C" (code-char 27) (code-char 0))
-                                           :description nil))
-    (let ((xml (with-output-to-string (s) (write-junit-report s reporter))))
-      (ok (search "name=\"a&lt;b&gt;&amp;&quot;c&quot;\"" xml) "escaped, control characters dropped")
-      (ng (find (code-char 27) xml))
-      (ng (find (code-char 0) xml)))))
+  (let* ((test (make-instance 'rove/core/result:passed-test
+                              :name (format nil "a<b>&\"c\"~C~C" (code-char 27) (code-char 0))
+                              :description nil))
+         (xml (with-output-to-string (s) (write-junit-report s (list test)))))
+    (ok (search "name=\"a&lt;b&gt;&amp;&quot;c&quot;\"" xml) "escaped, control characters dropped")
+    (ng (find (code-char 27) xml))
+    (ng (find (code-char 0) xml))))

@@ -7,10 +7,42 @@
   :description "Yet another testing framework intended to be a successor of Prove"
   :in-order-to ((test-op (test-op "rove/tests"))))
 
+(defsystem "rove/cli"
+  :depends-on ("rove")
+  :components
+  ((:file "cli")))
+
 (defsystem "rove/tests"
   :class :package-inferred-system
   :depends-on ("rove"
+               "bordeaux-threads"
+               "cl-ppcre"
                "rove/tests/main"
                "rove/tests/marks"
+               "rove/tests/no-suite-warning"
+               "rove/tests/two-packages-in-file"
+               "rove/tests/summary"
+               "rove/tests/summary-deftest-names"
+               "rove/tests/quiet-reporter"
+               "rove/tests/cli-entry"
+               "rove/tests/cli-json"
+               "rove/tests/cli-select"
+               "rove/tests/cli-rerun"
+               "rove/tests/cli-bail"
+               "rove/tests/cli-randomize"
+               "rove/tests/run-logic-in-core"
+               "rove/tests/github-annotations"
+               "rove/tests/agent-default-reporter"
+               "rove/tests/rove-ros-exit-codes"
+               "rove/tests/current-behavior"
+               "rove/tests/cheaper-ok"
+               "rove/tests/drop-cl-ppcre"
+               "rove/tests/drop-dissect"
+               "rove/tests/drop-bordeaux-threads"
+               "rove/tests/stream-write-string"
+               "rove/tests/model"
+               "rove/tests/snapshot"
+               "rove/tests/update-snapshots-in-test-op"
+               "rove/tests/literal-expectations"
                "rove/tests/report")
   :perform (test-op (o c) (symbol-call :rove/tests/main :run-all-tests)))

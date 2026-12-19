@@ -10,19 +10,35 @@
                 #:remove-test
                 #:system-suites
                 #:suite-name
+                #:suite-tests
                 #:run-suite-tests
                 #:package-suite
                 #:all-suites
                 #:find-suite
+                #:*shuffle-state*
+                #:make-shuffle-state
+                #:shuffle-state-seed
+                #:shuffle-for-run
+                #:*test-filter*
                 #:*before-test-hooks*
                 #:*after-test-hooks*)
+  (:import-from #:rove/core/snapshot
+                #:require-snapshot-update-support
+                #:finish-snapshots)
   (:import-from #:rove/core/suite/file
-                #:system-packages)
+                #:*snapshot-compile-outputs*
+                #:load-system-for-snapshot-update
+                #:inferred-system-packages)
   (:export #:run-suite-tests
+           #:call-with-run-bail
+           #:call-with-run-seed
+           #:shuffle-for-run
            #:run-system
            #:run-test-functions
            #:all-suites
            #:find-suite
+           #:suite-name
+           #:suite-tests
            #:*last-suite-report*
            #:*rove-standard-output*
            #:*rove-error-output*
@@ -34,43 +50,88 @@
 
 (defvar *last-suite-report* nil)
 
-(defparameter *rove-standard-output* nil)
-(defparameter *rove-error-output* nil)
+(defvar *rove-standard-output* nil)
+(defvar *rove-error-output* nil)
+
+(defvar *warn-on-empty-system* nil)
+
+(defvar *verbose-system-load* nil)
+
+(defvar *capture-system-load-output* nil)
+
+(defvar *started-systems* nil)
+
+(define-condition no-tests-found (warning)
+  ((system-name :initarg :system-name :reader no-tests-found-system-name))
+  (:report (lambda (condition stream)
+             (format stream "No tests found for system ~A."
+                     (no-tests-found-system-name condition)))))
+
+(defgeneric call-with-system-load-output (stats function)
+  (:method (stats function)
+    (declare (ignore stats))
+    (funcall function)))
+
+(defgeneric call-with-system-tests (stats function)
+  (:method (stats function)
+    (declare (ignore stats))
+    (funcall function)))
+
+(defun find-test-system (system)
+  (call-with-report-phase *stats* :load (string-downcase system) nil
+                          (lambda () (asdf:find-system system))))
+
+(defun load-test-system (system)
+  (let ((system-name (asdf:component-name system)))
+    #+quicklisp
+    (if *verbose-system-load*
+        (ql:quickload system-name :verbose t :prompt nil)
+        (ql:quickload system-name :silent (not *capture-system-load-output*)))
+    (cond (*update-snapshots*
+           (load-system-for-snapshot-update system))
+          #-quicklisp
+          (t (asdf:load-system system-name)))))
 
 (defgeneric run-system (system)
   (:method ((system symbol))
-    (run-system (asdf:find-system system)))
+    (run-system (find-test-system system)))
   (:method ((system string))
-    (run-system (asdf:find-system system)))
+    (run-system (find-test-system system)))
   (:method ((system asdf:system))
-    #+quicklisp (ql:quickload (asdf:component-name system) :silent t)
-    #-quicklisp (asdf:load-system (asdf:component-name system))
+    (when *started-systems*
+      (setf (gethash (asdf:component-name system) *started-systems*) t))
+    (let ((warn-on-empty *warn-on-empty-system*)
+          (*warn-on-empty-system* nil)
+          (system-name (asdf:component-name system))
+          (test-count 0))
+      (call-with-system-load-output
+       *stats*
+       (lambda ()
+         (call-with-report-phase *stats* :load system-name nil
+                                 (lambda () (load-test-system system)))))
 
-    (system-tests-begin *stats* system)
-    (with-context (context :name (asdf:component-name system))
-      (typecase system
-        (asdf:package-inferred-system
-          (let* ((package-name (string-upcase (asdf:component-name system)))
-                 (package (find-package package-name)))
-            (unless package
-              (setf package (find-package package-name)))
-            ;; Loading dependencies beforehand
-            (let ((pkgs (system-packages system)))
-              (dolist (package pkgs)
-                (let ((suite (package-suite package)))
-                  (when suite
-                    (run-suite-tests suite)))))
-
-            (when package
-              (let ((suite (package-suite package)))
-                (when suite
-                  (run-suite-tests suite))))))
-        (otherwise
-          (dolist (suite (system-suites system))
-            (run-suite-tests suite)))))
-    (system-tests-finish *stats* system)))
+      (call-with-system-tests
+       *stats*
+       (lambda ()
+         (system-tests-begin *stats* system)
+         (flet ((run-and-count-suite (suite)
+                  (when (and warn-on-empty suite)
+                    (incf test-count (length (suite-tests suite))))
+                  (run-suite-tests suite)))
+           (with-context (context :name system-name :kind :system)
+             (typecase system
+               (asdf:package-inferred-system
+                (dolist (package (shuffle-for-run (inferred-system-packages system)))
+                  (run-and-count-suite (package-suite package))))
+               (otherwise
+                (dolist (suite (shuffle-for-run (system-suites system)))
+                  (run-and-count-suite suite))))))
+         (when (and warn-on-empty (zerop test-count))
+           (warn 'no-tests-found :system-name system-name))
+         (system-tests-finish *stats* system))))))
 
 (defun call-with-suite (function)
+  (require-snapshot-update-support (lisp-implementation-type))
   (let ((*stats* (or *stats*
                      (make-instance 'stats)))
         (*standard-output* (or *rove-standard-output*
@@ -84,23 +145,53 @@
       (quit-early ()
         (format *error-output* "~&Failed test, with the abort option enabled. ~%")))
 
+    (finish-snapshots *stats*)
     (summarize *stats*)
 
     (setf *last-suite-report* (stats-results *stats*))
     (values (passedp *stats*)
             (stats-results *stats*))))
 
-(defun run-system-tests (system-designators)
-  (let ((system-designators (if (listp system-designators)
-                                system-designators
-                                (list system-designators))))
+(defun call-with-run-bail (limit function)
+  (let ((*bail-state* (or (unless (rove/core/stats::deftest-context-p *stats*)
+                            *bail-state*)
+                          (when limit (make-bail-state limit)))))
+    (multiple-value-bind (passed results info) (funcall function)
+      (let ((stopped (stopped-after)))
+        (if (or stopped info)
+            (values passed results (append (when stopped (list :stopped-after stopped)) info))
+            (values passed results))))))
+
+(defun call-with-run-seed (seed function)
+  (let ((*shuffle-state*
+          (or (unless (rove/core/stats::deftest-context-p *stats*)
+                *shuffle-state*)
+              (when seed
+                (make-shuffle-state (if (eq seed t)
+                                        (random (ash 1 64) (make-random-state t))
+                                        seed))))))
+    (multiple-value-bind (passed results info) (funcall function)
+      (if (or *shuffle-state* info)
+          (values passed results (append (when *shuffle-state*
+                                           (list :seed (shuffle-state-seed *shuffle-state*)))
+                                         info))
+          (values passed results)))))
+
+(defun run-system-tests (system-designators &optional (warn-on-empty-p t))
+  (let ((*snapshot-compile-outputs* (when *update-snapshots*
+                                      (make-hash-table :test 'equal)))
+        (system-designators (if (listp system-designators)
+                               system-designators
+                               (list system-designators))))
     (call-with-suite
      (lambda ()
        (dolist (system system-designators)
-         (run-system system))))))
+         (let ((*warn-on-empty-system* warn-on-empty-p))
+           (run-system system)))))))
 
 (defun run-test-functions (test-functions)
   (call-with-suite
    (lambda ()
      (dolist (test test-functions)
-       (funcall test)))))
+       (let ((*test-filter* nil))
+         (funcall test))))))

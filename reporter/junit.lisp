@@ -4,6 +4,9 @@
         #:rove/reporter
         #:rove/core/stats
         #:rove/core/result)
+  (:import-from #:rove/core/result
+                #:test-kind
+                #:test-plan)
   (:export #:junit-reporter
            #:write-junit-report
            #:write-junit-file))
@@ -22,9 +25,8 @@
   ;; Kept for <system-out>; printing it would break the XML.
   (push (princ-to-string desc) (junit-pending-output reporter)))
 
-(defun testcase-output (stats test)
-  (and (typep stats 'junit-reporter)
-       (gethash test (junit-output stats))))
+(defun testcase-output (reporter test)
+  (gethash test (junit-output reporter)))
 
 (defun flush-output (reporter test)
   (when (junit-pending-output reporter)
@@ -35,8 +37,8 @@
     (setf (junit-pending-output reporter) '())))
 
 (defmethod record :after ((reporter junit-reporter) (object test))
-  ;; Symbol-named tests are DEFTESTs, one <testcase> each.
-  (when (symbolp (test-name object))
+  ;; Each DEFTEST is one <testcase>.
+  (when (eq (test-kind object) :deftest)
     (flush-output reporter object)
     (setf (junit-last-test reporter) object)))
 
@@ -61,9 +63,7 @@
                  (t (write-char c out))))))
 
 (defun children (test)
-  (append (passed-tests test)
-          (failed-tests test)
-          (pending-tests test)))
+  (test-results test))
 
 (defun child-tests (test)
   (remove-if-not (lambda (object) (typep object 'test)) (children test)))
@@ -77,9 +77,7 @@
           collect object))
 
 (defun test-seconds (test)
-  (/ (loop for assertion in (leaf-assertions test)
-           sum (or (assertion-duration assertion) 0))
-     1000.0))
+  (/ (or (test-duration test) 0) 1000.0))
 
 (defun test-classname (test default)
   (let ((name (test-name test)))
@@ -95,16 +93,16 @@
             name))))
 
 (defun collect-testcases (objects classname)
-  "Return (classname . test) pairs, one per DEFTEST. Contexts named by a
-string (systems, suites) are descended into and supply the classname;
-nested TESTING blocks stay inside their DEFTEST."
+  "Return (classname . test) pairs, one per DEFTEST. Systems and suites are
+descended into and supply the classname; nested TESTING blocks stay inside
+their DEFTEST."
   (loop for object in objects
         when (typep object 'test)
-          append (cond
-                   ((symbolp (test-name object))
-                    (list (cons (test-classname object classname) object)))
-                   ((child-tests object)
+          append (case (test-kind object)
+                   ((:system :suite)
                     (collect-testcases (children object) (test-name object)))
+                   (:deftest
+                    (list (cons (test-classname object classname) object)))
                    (t
                     (list (cons classname object))))))
 
@@ -180,9 +178,11 @@ nested TESTING blocks stay inside their DEFTEST."
 (defun count-status (tests status)
   (count status tests :key #'testcase-status))
 
-(defun write-junit-report (stream stats &key (name "rove"))
-  "Write STATS as JUnit XML: one <testsuite> per package, one <testcase> per DEFTEST."
-  (let* ((testcases (collect-testcases (reverse (stats-results stats)) name))
+(defun write-junit-report (stream results &key (name "rove") output)
+  "Write RESULTS, the second value of RUN, as JUnit XML: one <testsuite> per
+package, one <testcase> per DEFTEST. OUTPUT, if given, is a function of a
+test that returns text for its <system-out> or NIL."
+  (let* ((testcases (collect-testcases (reverse results) name))
          (groups (group-by-classname testcases))
          (tests (mapcar #'cdr testcases)))
     (format stream "<?xml version=\"1.0\" encoding=\"UTF-8\"?>~%")
@@ -200,20 +200,22 @@ nested TESTING blocks stay inside their DEFTEST."
                      (count-status suite-tests :skipped)
                      (reduce #'+ suite-tests :key #'test-seconds :initial-value 0.0))
              (dolist (test suite-tests)
-               (write-testcase stream classname test (testcase-output stats test)))
+               (write-testcase stream classname test (and output (funcall output test))))
              (format stream "  </testsuite>~%"))
     (format stream "</testsuites>~%")))
 
-(defun write-junit-file (pathname stats)
+(defun write-junit-file (pathname results)
+  "Write RESULTS, the second value of RUN, to PATHNAME as JUnit XML."
   (ensure-directories-exist pathname)
   (with-open-file (out pathname :direction :output
                                 :if-exists :supersede
                                 :if-does-not-exist :create)
-    (write-junit-report out stats))
+    (write-junit-report out results))
   (values))
 
 (defmethod summarize ((reporter junit-reporter))
   ;; DIAG after the last DEFTEST goes with that test.
   (when (junit-last-test reporter)
     (flush-output reporter (junit-last-test reporter)))
-  (write-junit-report (reporter-stream reporter) reporter))
+  (write-junit-report (reporter-stream reporter) (stats-results reporter)
+                      :output (lambda (test) (testcase-output reporter test))))

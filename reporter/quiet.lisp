@@ -1,0 +1,240 @@
+(defpackage #:rove/reporter/quiet
+  (:use #:cl)
+  (:import-from #:rove/core/result)
+  (:import-from #:rove/core/stats)
+  (:import-from #:rove/core/suite)
+  (:import-from #:rove/reporter #:reporter #:reporter-stream #:invoke-reporter)
+  (:import-from #:rove/core/test)
+  (:import-from #:rove/utils/reporter #:package-qualified-name)
+  (:export #:quiet-reporter))
+(in-package #:rove/reporter/quiet)
+
+(defstruct quiet-output
+  log-path
+  start-time
+  load-output
+  load-errors
+  (reported (make-hash-table :test 'eq)))
+
+(defclass quiet-reporter (reporter)
+  ((output :initform nil :accessor reporter-output)))
+
+(defclass quiet-invocation (rove/reporter::report-invocation) ()
+  (:default-initargs :run-style :quiet))
+
+(defun make-quiet-invocation (stream)
+  (make-instance 'quiet-invocation :load-stats (make-instance 'quiet-reporter :stream stream)))
+
+(defun invocation-output (invocation)
+  (reporter-output (rove/reporter::invocation-load-stats invocation)))
+
+(defun invocation-log-path (invocation)
+  (when (typep invocation 'quiet-invocation)
+    (let ((output (invocation-output invocation)))
+      (when output (quiet-output-log-path output)))))
+
+(defun resolve-stream (stream)
+  (loop while (typep stream 'synonym-stream)
+        do (setf stream (symbol-value (synonym-stream-symbol stream)))
+        finally (return stream)))
+
+(defvar *log-copy-stream* nil)
+
+(defgeneric call-with-quiet-log (reporter function))
+
+(defmethod call-with-quiet-log ((reporter quiet-reporter) function)
+  (let* ((output (resolve-stream (or rove/core/suite:*rove-standard-output* *standard-output*)))
+         (errors (resolve-stream (or rove/core/suite:*rove-error-output* *error-output*)))
+         (stream (reporter-stream reporter))
+         (*standard-output* output)
+         (*error-output* errors))
+    (setf (reporter-stream reporter) (resolve-stream stream))
+    (unwind-protect
+         (uiop:with-temporary-file (:pathname path :prefix "rove-" :type "log" :keep t)
+           (let ((log (open path :direction :output :if-exists :append
+                                 :external-format uiop:*utf-8-external-format*)))
+             (unwind-protect
+                  (progn
+                    (setf (reporter-output reporter)
+                          (make-quiet-output :log-path path :start-time (get-internal-real-time)
+                                             :load-output output :load-errors errors))
+                    (let* ((destination (if *log-copy-stream*
+                                            (make-broadcast-stream log *log-copy-stream*)
+                                            log))
+                           (*standard-output* destination)
+                           (*error-output* destination)
+                           (rove/core/suite:*rove-standard-output* destination)
+                           (rove/core/suite:*rove-error-output* destination))
+                      (funcall function)))
+               (close log))))
+      (setf (reporter-stream reporter) stream))))
+
+(defmethod invoke-reporter :around ((reporter quiet-reporter) function)
+  (let ((invocation (rove/reporter::enclosing-run-invocation)))
+    (cond ((typep invocation 'quiet-invocation)
+           (let ((owner (rove/reporter::invocation-load-stats invocation))
+                 (stream (reporter-stream reporter)))
+             (setf (reporter-output reporter) (reporter-output owner)
+                   (reporter-stream reporter) (reporter-stream owner))
+             (unwind-protect (call-next-method)
+               (setf (reporter-output reporter) nil
+                     (reporter-stream reporter) stream))))
+          (t (call-with-quiet-log reporter #'call-next-method)))))
+
+(defun shared-output-p (reporter)
+  (let ((invocation rove/reporter::*report-invocation*))
+    (and (typep invocation 'quiet-invocation)
+         (eq (reporter-output reporter) (invocation-output invocation)))))
+
+(defmethod rove/core/suite::call-with-system-load-output ((reporter quiet-reporter) function)
+  (if (shared-output-p reporter)
+      (funcall function)
+      (let* ((output (reporter-output reporter))
+             (*standard-output* (quiet-output-load-output output))
+             (*error-output* (quiet-output-load-errors output))
+             (rove/core/suite:*rove-standard-output* *standard-output*)
+             (rove/core/suite:*rove-error-output* *error-output*))
+        (funcall function))))
+
+(defmethod rove/reporter::print-message ((reporter quiet-reporter) description)
+  (declare (ignore reporter))
+  (princ description *standard-output*))
+
+(defun escape-field (string &optional limit escape-quotes)
+  (with-output-to-string (stream)
+    (loop with width = 0
+          for char across string
+          for escaped = (case char
+                          (#\" (if escape-quotes "\\\"" "\""))
+                          (#\Newline "\\n")
+                          (#\Return "\\r")
+                          (#\Tab "\\t")
+                          (#\\ "\\\\")
+                          (otherwise
+                           (let ((code (char-code char)))
+                             (if (or (< code 32) (<= 127 code 159)
+                                     (= code #x2028) (= code #x2029))
+                                 (format nil "\\u~4,'0X" code)
+                                 (string char)))))
+          do (incf width (length escaped))
+             (when (and limit (< limit width))
+               (write-string "..." stream)
+               (return))
+             (write-string escaped stream))))
+
+(defun printed-field (object &optional readable)
+  (escape-field
+   (handler-case
+       (let ((*print-circle* t)
+             (*print-readably* nil)
+             (*print-pretty* nil)
+             (*print-length* 20)
+             (*print-level* 8))
+         (if readable (prin1-to-string object) (princ-to-string object)))
+     (error () "<could not be printed>"))
+   240))
+
+(defun qualified-name (name)
+  (escape-field (or (package-qualified-name name)
+                    (string-downcase (symbol-name name)))))
+
+(defun assertion-details (assertion stream)
+  (let ((form (rove/core/result:assertion-form assertion))
+        (reason (rove/core/result:assertion-reason assertion)))
+    (cond ((and (consp form) (eq (first form) 'rove/core/test::timeout))
+           (let ((seconds (second form)))
+             (if (integerp seconds)
+                 (format stream "timeout ~Ds" seconds)
+                 (format stream "timeout ~Fs" seconds))))
+          (reason
+           (unless (eq form t)
+             (format stream "~A  " (printed-field form t)))
+           (format stream "~A: ~A" (printed-field (type-of reason)) (printed-field reason)))
+          (t
+           (format stream "~A" (printed-field form t))
+           (let ((description (slot-value assertion 'rove/core/result::desc)))
+             (when description
+               (format stream "  ~A" (printed-field description))))))
+    (dolist (capture (rove/core/result:assertion-captures assertion))
+      (format stream "  ~A=~A" (printed-field (car capture) t)
+              (escape-field (cdr capture) 240)))))
+
+(defun print-failure (stream seen object name descriptions)
+  (when (gethash object seen)
+    (return-from print-failure))
+  (setf (gethash object seen) t)
+  (typecase object
+    (rove/core/result:test
+     (let* ((definition (rove/core/result:test-definition object))
+            (test-name (and definition (rove/core/result:definition-name definition)))
+            (name (if test-name (qualified-name test-name) name))
+            (description (and (null definition) (rove/core/result:test-description object)))
+            (descriptions (if description (append descriptions (list description)) descriptions))
+            (*package* (or (and test-name (symbol-package test-name)) *package*))
+            (failures (rove/core/result:failed-tests object)))
+       (cond (failures
+              (dolist (failure failures)
+                (print-failure stream seen failure name descriptions)))
+             (t
+              (format stream "ERROR ~A~{ > ~A~}: planned ~D tests, ran ~D~%"
+                      name (mapcar (lambda (desc) (printed-field desc t)) descriptions)
+                      (rove/core/result::test-plan object) (length (rove/core/result:test-results object)))))))
+    (rove/core/result:assertion
+     (format stream "ERROR ~A~{ > ~A~}"
+             name (mapcar (lambda (desc) (printed-field desc t)) descriptions))
+     (let ((location (rove/core/result:assertion-source-location object)))
+       (when location
+         (format stream " ~A:~D" (escape-field (first location)) (second location))))
+     (write-string ": " stream)
+     (assertion-details object stream)
+     (terpri stream))))
+
+(defgeneric report-failure (reporter failure))
+
+(defmethod report-failure ((reporter quiet-reporter) failure)
+  (let ((seen (quiet-output-reported (reporter-output reporter)))
+        (stream (reporter-stream reporter)))
+    (unless (gethash failure seen)
+      (print-failure stream seen failure "setup" nil)
+      (finish-output stream))))
+
+(defmethod rove/core/stats:record :after ((reporter quiet-reporter) (failure rove/core/result:failed))
+  (when (and (reporter-output reporter)
+             (not (rove/core/stats:stats-snapshot-run reporter))
+             (not (rove/reporter::group-result-p failure))
+             (every (lambda (context) (member (rove/core/stats::stats-kind context) '(:system :suite)))
+                    (slot-value reporter 'rove/core/stats::contexts)))
+    (report-failure reporter failure)))
+
+(defun print-total (reporter passed failed skipped)
+  (let* ((output (reporter-output reporter))
+         (stream (reporter-stream reporter))
+         (total (if (zerop failed) passed (+ passed failed skipped)))
+         (seconds (/ (- (get-internal-real-time) (quiet-output-start-time output))
+                     internal-time-units-per-second)))
+    (finish-output *standard-output*)
+    (format stream "TOTAL ~D tests: ~D passed, ~D failed, ~D skipped (~,2Fs)  log: ~A~%"
+            total passed failed skipped seconds
+            (namestring (quiet-output-log-path output)))
+    (finish-output stream)))
+
+(defmethod rove/core/stats:summarize ((reporter quiet-reporter))
+  (let ((failures (rove/core/result:failed-tests reporter)))
+    (dolist (failure failures)
+      (report-failure reporter failure))
+    (unless (shared-output-p reporter)
+      (print-total reporter (length (rove/core/result:passed-tests reporter)) (length failures)
+                   (length (rove/core/result:pending-tests reporter))))))
+
+(defun result-counts (results)
+  (values (count-if (lambda (result) (typep result 'rove/core/result:passed)) results)
+          (count-if (lambda (result) (typep result 'rove/core/result:failed)) results)
+          (count-if (lambda (result) (typep result 'rove/core/result:pending)) results)))
+
+(defmethod rove/reporter::finish-report-invocation ((invocation quiet-invocation) results)
+  (let ((reporter (rove/reporter::invocation-load-stats invocation)))
+    (dolist (failure results)
+      (when (typep failure 'rove/core/result:failed)
+        (report-failure reporter failure)))
+    (multiple-value-bind (passed failed skipped) (result-counts results)
+      (print-total reporter passed failed skipped))))

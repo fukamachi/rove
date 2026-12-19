@@ -1,0 +1,137 @@
+(defpackage #:rove/core/run
+  (:use #:cl)
+  (:import-from #:rove/core/marks)
+  (:import-from #:rove/core/result)
+  (:import-from #:rove/core/stats)
+  (:import-from #:rove/core/suite/package)
+  (:import-from #:rove/reporter)
+  (:import-from #:rove/reporter/quiet))
+(in-package #:rove/core/run)
+
+(defparameter *rerun-all-line* (format nil "~Cfailure outside a deftest or incomplete run" #\Tab))
+
+(defun read-rerun-file (path)
+  (when path
+    (unless (uiop:file-exists-p path)
+      (error "Rerun file ~S does not exist." (namestring (pathname path))))
+    (let ((names (make-hash-table :test 'equal)))
+      (dolist (line (uiop:read-file-lines path :external-format :utf-8) names)
+        (when (string= line *rerun-all-line*)
+          (return-from read-rerun-file nil))
+        (setf (gethash line names) nil)))))
+
+(defun unknown-rerun-name (names)
+  (when names
+    (loop for name being the hash-key of names using (hash-value seen)
+          unless seen return name)))
+
+(defun rerun-selected-p (name names)
+  (or (null names)
+      (let ((label (rove/reporter/quiet::qualified-name name)))
+        (when (nth-value 1 (gethash label names))
+          (setf (gethash label names) t)))))
+
+(defun write-failed-file (path status condition results incomplete-p)
+  (when path
+    (let ((names (make-hash-table :test 'equal))
+          (rerun-all-p (or condition (= status 2) incomplete-p)))
+      (labels ((collect-failure (result)
+                 (when (typep result 'rove/core/result:failed)
+                   (let ((definition (and (typep result 'rove/core/result:test)
+                                          (rove/core/result:test-definition result))))
+                     (cond (definition
+                            (setf (gethash (rove/reporter/quiet::qualified-name
+                                            (rove/core/result:definition-name definition))
+                                           names)
+                                  t))
+                           ((and (typep result 'rove/core/result:test)
+                                 (rove/core/result:failed-tests result))
+                            (mapc #'collect-failure (rove/core/result:failed-tests result)))
+                           (t (setf rerun-all-p t)))))))
+        (mapc #'collect-failure results))
+      (with-open-file (stream path :direction :output :if-exists :supersede
+                                   :external-format :utf-8)
+        (when (or rerun-all-p (and (= status 1) (zerop (hash-table-count names))))
+          (write-line *rerun-all-line* stream))
+        (dolist (name (sort (loop for name being the hash-key of names collect name) #'string<))
+          (write-line name stream))))))
+
+(defun matches-selection-p (name marks shard shards)
+  (and (or (null marks)
+             (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))
+         (or (null shards)
+             (rove/core/suite/package::test-in-shard-p name shard shards))))
+
+(defun ordered-durations (durations limit label-key)
+  (let* ((entries (loop for entry being the hash-value of durations collect entry))
+         (entries (sort entries #'string< :key (lambda (entry) (funcall label-key (cdr entry))))))
+    (loop for (milliseconds . label) in (stable-sort entries #'< :key (lambda (entry) (- (car entry))))
+          repeat limit collect (cons label (/ milliseconds 1000)))))
+
+(defun call-with-run-options (function &key rerun list-tests durations marks shard shards
+                                            (label #'identity)
+                                            (label-key #'rove/reporter/quiet::qualified-name))
+  (let* ((names (read-rerun-file rerun))
+         (empty-rerun-p (and names (zerop (hash-table-count names))))
+         (listed (when list-tests (make-hash-table :test 'eq)))
+         (timings (when (and (not list-tests) durations (plusp durations))
+                    (make-hash-table :test 'eq)))
+         (filtered-p nil)
+         (outer-filter rove/core/suite/package::*test-filter*)
+         (outer-hook rove/core/stats::*deftest-finished-hook*)
+         (rove/core/suite/package::*test-filter*
+           (cond ((or names listed marks shards)
+                  (lambda (name)
+                    (cond ((not (and (rerun-selected-p name names)
+                                     (matches-selection-p name marks shard shards)))
+                           (setf filtered-p t) nil)
+                          ((and outer-filter (not (funcall outer-filter name))) nil)
+                          (listed (setf (gethash name listed) (funcall label name)) nil)
+                          (t t))))
+                 (t outer-filter)))
+         (rove/core/stats::*deftest-finished-hook*
+           (cond (timings
+                  (lambda (test)
+                    (when outer-hook (funcall outer-hook test))
+                    (let* ((name (rove/core/result:definition-name (rove/core/result:test-definition test)))
+                           (duration (rove/core/result:test-duration test))
+                           (previous (gethash name timings)))
+                      (when (or (null previous) (< (car previous) duration))
+                        (setf (gethash name timings) (cons duration (funcall label name)))))))
+                 (t outer-hook))))
+    (multiple-value-bind (first second info) (funcall function (or list-tests empty-rerun-p))
+      (let ((unknown (unknown-rerun-name names)))
+        (values first second
+                (append (when unknown (list :unknown-rerun-name unknown))
+                        (when filtered-p (list :filtered-p t))
+                        (when (or list-tests empty-rerun-p) (list :allow-empty-p t))
+                        (when listed
+                          (list :tests (sort (loop for value being the hash-value of listed collect value)
+                                             #'string< :key label-key)))
+                        (when durations
+                          (list :durations (when timings (ordered-durations timings durations label-key))))
+                        info))))))
+
+(defun no-run-results-p (results failed-p allow-empty-p)
+  (and (null results) (not failed-p) (not allow-empty-p)))
+
+(defun call-with-failed-file (path list-tests function)
+  (let ((completed nil)
+        (reporter nil))
+    (unwind-protect
+         (multiple-value-bind (passed results info)
+             (funcall function (lambda (run-reporter) (setf reporter run-reporter)))
+           (setf completed t)
+           (when path
+             (let* ((summary (rove/reporter::summary-results reporter))
+                    (bailed-p (getf info :stopped-after))
+                    (failed-p (or (not passed) bailed-p))
+                    (status (cond ((or (getf info :unknown-rerun-name)
+                                       (no-run-results-p summary failed-p (getf info :allow-empty-p)))
+                                   2)
+                                  (failed-p 1)
+                                  (t 0))))
+               (write-failed-file path status nil summary (or list-tests bailed-p))))
+           (values passed results info))
+      (when (and path (not completed))
+        (write-failed-file path 2 nil (when reporter (rove/reporter::summary-results reporter)) nil)))))

@@ -4,20 +4,27 @@
   (:import-from #:rove/core/suite/file
                 #:resolve-file
                 #:file-package
+                #:record-file-test-package
                 #:system-packages)
   (:import-from #:rove/core/stats
                 #:*stats*
                 #:stats-context
+                #:call-with-report-phase
                 #:stats-results
                 #:with-context
+                #:deftest-withheld-p
                 #:suite-begin
                 #:suite-finish
                 #:passedp
                 #:initialize
                 #:summarize
                 #:toplevel-stats-p)
+  (:import-from #:rove/core/snapshot
+                #:finish-snapshots)
   (:import-from #:rove/core/assertion
                 #:quit-early)
+  (:import-from #:rove/core/result
+                #:set-test-definition)
   (:import-from #:rove/core/marks
                 #:*mark-expr*
                 #:test-selected-by-marks-p)
@@ -26,6 +33,7 @@
            #:*shard-count*
            #:find-suite
            #:system-suites
+           #:load-test-file-packages
            #:get-test
            #:set-test
            #:remove-test
@@ -40,6 +48,10 @@
            #:test-shard
            #:package-suite
            #:run-suite-tests
+           #:*shuffle-state*
+           #:make-shuffle-state
+           #:shuffle-state-seed
+           #:shuffle-for-run
            #:*before-test-hooks*
            #:*after-test-hooks*))
 (in-package #:rove/core/suite/package)
@@ -49,6 +61,8 @@
 
 (defvar *package-suites*
   (make-hash-table :test 'eq))
+
+(defvar *loaded-test-packages* nil)
 
 (defvar *before-test-hooks* nil
   "A list of functions of no arguments, each called before every test in every
@@ -61,8 +75,33 @@ suite, in addition to per-suite DEFHOOK :after hooks. Each runs in the per-test
 UNWIND-PROTECT cleanup, so they execute even when the test errors. Intended for
 global per-test cleanup, e.g. quiescing background threads between tests.")
 
+(defvar *test-filter* nil)
+
 (defvar *shard* nil)
 (defvar *shard-count* nil)
+
+(defstruct (shuffle-state (:constructor make-shuffle-state (seed &aux (word seed))))
+  seed
+  word)
+
+(defvar *shuffle-state* nil)
+
+(defun splitmix64 (state)
+  (let* ((word (setf (shuffle-state-word state)
+                     (ldb (byte 64 0) (+ (shuffle-state-word state) #x9E3779B97F4A7C15))))
+         (mixed (ldb (byte 64 0) (* (logxor word (ash word -30)) #xBF58476D1CE4E5B9)))
+         (mixed (ldb (byte 64 0) (* (logxor mixed (ash mixed -27)) #x94D049BB133111EB))))
+    (logxor mixed (ash mixed -31))))
+
+(defun shuffle-for-run (items)
+  "Shuffle a list using the current run seed, when one is bound."
+  (if (and *shuffle-state* (cdr items))
+      (let ((items (coerce items 'vector)))
+        (loop for index downfrom (1- (length items)) above 0
+              for other = (mod (splitmix64 *shuffle-state*) (1+ index))
+              do (rotatef (aref items index) (aref items other)))
+        (coerce items 'list))
+      items))
 
 (defun all-suites ()
   (loop for suite being the hash-value of *package-suites*
@@ -77,7 +116,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   ((name :type string
          :initarg :name
          :initform (error ":name is required")
-         :accessor suite-name)
+         :reader suite-name)
    (package :type package
             :initarg :package
             :initform (error ":package is required")
@@ -102,9 +141,6 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defun suite-tests (suite)
   (reverse (remove-if #'null (slot-value suite '%tests) :key #'get-test)))
-
-(defun (setf suite-tests) (value suite)
-  (setf (slot-value suite '%tests) value))
 
 (defun make-new-suite (package)
   (let ((pathname (resolve-file (or *load-pathname* *compile-file-pathname*))))
@@ -136,15 +172,27 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   (check-type name symbol)
   (get name 'test))
 
-(defun set-test (name test-fn)
+(defun load-test-file-packages (path)
+  (let ((file (truename path))
+        (*loaded-test-packages* (make-hash-table :test 'equal)))
+    (load file)
+    (nreverse (gethash file *loaded-test-packages*))))
+
+(defun set-test (name test-fn &optional definition)
   (check-type name symbol)
   (pushnew name (slot-value (package-suite *package*) '%tests)
            :test 'eq)
   (setf (get name 'test) test-fn)
+  (set-test-definition definition name)
+  (when *load-pathname*
+    (record-file-test-package *load-pathname* *package*))
+  (when (and *loaded-test-packages* *load-truename*)
+    (pushnew *package* (gethash *load-truename* *loaded-test-packages*)))
   name)
 
 (defun remove-test (name)
   (remprop name 'test)
+  (set-test-definition nil name)
   (values))
 
 (defun run-hook (hook)
@@ -173,6 +221,9 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
       (mix (symbol-name name)))
     (mod hash shards)))
 
+(defun test-in-shard-p (name shard shards)
+  (= (test-shard name shards) shard))
+
 (defun selected-suite-tests (suite)
   (let ((tests (suite-tests suite)))
     (when *mark-expr*
@@ -180,9 +231,11 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (when *shard-count*
       (check-shard *shard* *shard-count*)
       (setf tests (remove-if-not (lambda (test)
-                                   (= (test-shard test *shard-count*) *shard*))
+                                   (test-in-shard-p test *shard* *shard-count*))
                                  tests)))
-    tests))
+    (if *test-filter*
+        (remove-if-not *test-filter* tests)
+        tests)))
 
 (defgeneric run-suite-tests (suite)
   (:method (suite)
@@ -191,30 +244,35 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 (defmethod run-suite-tests ((suite suite))
   (let* ((suite-name (suite-name suite))
          (*package* (suite-package suite))
-         (tests (selected-suite-tests suite)))
+         (tests (shuffle-for-run (selected-suite-tests suite))))
     (when (toplevel-stats-p *stats*)
       (initialize *stats*))
-    (unless (and (null tests) (or *mark-expr* *shard-count*))
+    (unless (or (and tests (deftest-withheld-p))
+                (and (null tests) (or *mark-expr* *shard-count* *test-filter*)))
       (suite-begin *stats* suite-name)
       (handler-case
-          (with-context (context :name suite-name)
+          (with-context (context :name suite-name :kind :suite)
             (unwind-protect
                  (progn
                    (when (suite-setup suite)
-                     (funcall (suite-setup suite)))
+                     (call-with-report-phase *stats* :setup suite-name nil (suite-setup suite)))
                    (dolist (test tests)
-                     (unwind-protect
-                         (progn
-                           (mapc #'funcall (reverse *before-test-hooks*))
-                           (mapc #'run-hook (reverse (suite-before-hooks suite)))
-                           (funcall (get-test test)))
-                       (mapc #'run-hook (reverse (suite-after-hooks suite)))
-                       (mapc #'funcall (reverse *after-test-hooks*)))))
+                     (when (deftest-withheld-p)
+                       (return))
+                     (let ((*test-filter* nil))
+                       (unwind-protect
+                           (progn
+                             (mapc #'funcall (reverse *before-test-hooks*))
+                             (mapc #'run-hook (reverse (suite-before-hooks suite)))
+                             (funcall (get-test test)))
+                         (mapc #'run-hook (reverse (suite-after-hooks suite)))
+                         (mapc #'funcall (reverse *after-test-hooks*))))))
               (when (suite-teardown suite)
-                (funcall (suite-teardown suite)))))
+                (call-with-report-phase *stats* :teardown suite-name nil (suite-teardown suite)))))
         (quit-early ()))
       (suite-finish *stats* suite-name))
     (when (toplevel-stats-p *stats*)
+      (finish-snapshots *stats*)
       (summarize *stats*))
     (values (passedp *stats*)
             (stats-results *stats*))))

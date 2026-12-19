@@ -7,8 +7,6 @@
         #:rove/misc/stream
         #:rove/misc/color
         #:rove/utils/reporter)
-  (:import-from #:dissect
-                #:present-object)
   (:export #:spec-reporter))
 (in-package #:rove/reporter/spec)
 
@@ -76,11 +74,11 @@
       (incf (stream-indent-level stream) 2))))
 
 (defmethod test-finish ((reporter spec-reporter) description)
-  (declare (ignore description))
   (let* ((context (stats-context reporter))
          (stream (reporter-stream reporter))
          (test-count (context-test-count context)))
-    (decf (stream-indent-level stream) 2)
+    (when description
+      (decf (stream-indent-level stream) 2))
     (when (and (stats-plan context)
                (/= (stats-plan context) test-count))
       (princ
@@ -98,6 +96,13 @@
 (defmethod system-tests-begin ((reporter spec-reporter) system)
   (format (reporter-stream reporter) "~2&Testing System ~A~%" (asdf:component-name system)))
 
+(defun summary-name (object)
+  (if (typep object 'test)
+      (let ((name (test-name object)))
+        (or (and (test-definition object) (package-qualified-name name))
+            name))
+      (assertion-description object)))
+
 (defmethod summarize ((reporter spec-reporter))
   (let ((stream (reporter-stream reporter))
         (passed (passed-tests reporter))
@@ -111,4 +116,4 @@
               (length passed))
       (format stream "  ~D test~:*~P failed.~{~%    - ~A~}~%"
               (length failed)
-              (map 'list #'test-name failed)))))
+              (mapcar #'summary-name failed)))))

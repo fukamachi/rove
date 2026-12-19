@@ -5,8 +5,18 @@
         #:rove/core/result
         #:rove/misc/stream
         #:rove/misc/color)
-  (:export #:format-failure-tests))
+  (:import-from #:rove/core/snapshot
+                #:snapshot-failure-p)
+  #-sbcl
+  (:import-from #:dissect #:present-object)
+  (:export #:format-failure-tests
+           #:package-qualified-name))
 (in-package #:rove/utils/reporter)
+
+(defun package-qualified-name (name)
+  (let ((package (symbol-package name)))
+    (when package
+      (format nil "~(~A::~A~)" (package-name package) (symbol-name name)))))
 
 (defun enough-namestring* (path &optional (defaults *default-pathname-defaults*))
   (let ((enough-path (enough-namestring path defaults)))
@@ -36,6 +46,13 @@
         (ecase type
           (:file (print-source-location-as-file-path stream file line col))
           (:github (print-source-location-as-github-url stream file line)))))))
+
+(defun print-failure-description (stream assertion)
+  (let ((description (color-text :white (assertion-description assertion))))
+    (if (snapshot-failure-p assertion)
+        (with-indent (stream (- (stream-indent-level stream)))
+          (princ description stream))
+        (princ description stream))))
 
 (defun format-failure-tests (stream passed-tests failed-tests pending-tests)
   (fresh-line stream)
@@ -68,7 +85,7 @@
                       (loop for test in failed-tests
                             append (assertions test)))))
               (let ((*print-circle* t)
-                    (*print-assertion* t))
+                    (*print-assertion* :captures))
                 (loop for i from 0
                       for f in failed-tests
                       do (fresh-line stream)
@@ -91,14 +108,12 @@
                          (when (assertion-labels f)
                            (with-indent (stream (+ (length (write-to-string i)) 2))
                              (fresh-line stream)
-                             (princ
-                              (color-text :white
-                                          (assertion-description f))
-                              stream)
+                             (print-failure-description stream f)
                              (with-indent (stream +4)
                                (print-source-location stream f
                                                       :type
-                                                      (if (uiop:getenv "GITHUB_ACTIONS")
+                                                      (if (and (uiop:getenv "GITHUB_ACTIONS")
+                                                               (uiop:getenvp "GITHUB_WORKSPACE"))
                                                           :github
                                                           :file)))))
                          (fresh-line stream)
@@ -125,7 +140,9 @@
                                  (ignore-errors
                                   (loop repeat 15
                                         for stack in (assertion-stacks f)
-                                        do (princ (color-text :gray (dissect:present-object stack nil)) stream)
+                                        for text = #+sbcl stack
+                                                   #-sbcl (present-object stack nil)
+                                        do (princ (color-text :gray text) stream)
                                            (fresh-line stream))))))))))))))
   (fresh-line stream)
   (unless (= 0 (length pending-tests))
