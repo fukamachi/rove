@@ -34,8 +34,13 @@ hooks, Rove uses the more specific hooks for the subsystem.
 Call the zero-argument `run` function exactly once. Rove signals an error
 naming the system if the around hook skips `run`, calls it twice, or returns
 after an error prevented `run` from finishing. If setup or a later step inside
-`run` signals an error that leaves the run, teardown still runs. A later
-definition of the same form replaces the earlier one for that system.
+`run` exits early, teardown still runs. A later definition of the same form
+replaces the earlier one for that system.
+
+For both system and package hooks, if setup or the tests leave by an error
+or another non-local exit, Rove prints any teardown error to `*error-output*`
+and the original exit continues. After normal completion of setup and the
+tests, a teardown error leaves the run.
 
 Define the hooks in a file belonging to the named system. For a
 package-inferred system such as `myapp/tests`, this includes dependencies
