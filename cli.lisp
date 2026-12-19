@@ -125,7 +125,9 @@ Options:
   -h, --help                 Print this usage text.
 
 Exit codes: 0 passed, 1 a test failed, 2 a usage or load error.
-Example: rove my-app/tests::example-test"))
+Example: rove my-app/tests::example-test")
+  (when (rove::agent-environment-p)
+    (write-line "Guide: https://github.com/fukamachi/rove/blob/master/docs/agent-guide.md")))
 
 (defun parse-arguments (arguments)
   (let ((colors rove:*enable-colors*)

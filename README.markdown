@@ -20,6 +20,8 @@ This software is still BETA quality. The APIs will be likely to change.
 
 ## Usage
 
+To run and write tests, see [Using Rove](docs/agent-guide.md).
+
 ```common-lisp
 (defpackage jsonrpc/tests/request
   (:use :cl

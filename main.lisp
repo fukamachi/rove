@@ -78,13 +78,15 @@
       :auto)
   "Reporter for RUN. :AUTO selects the reporter from the environment at run time.")
 
+(defun agent-environment-p ()
+  (and (not (equal (uiop:getenv "ROVE_AGENT") "0"))
+       (or (equal (uiop:getenv "CLAUDECODE") "1")
+           (uiop:getenvp "CODEX_THREAD_ID")
+           (equal (uiop:getenv "AGENT") "1"))))
+
 (defun resolve-default-reporter ()
   (cond ((not (eq *default-reporter* :auto)) *default-reporter*)
-        ((and (not (equal (uiop:getenv "ROVE_AGENT") "0"))
-              (or (equal (uiop:getenv "CLAUDECODE") "1")
-                  (uiop:getenvp "CODEX_THREAD_ID")
-                  (equal (uiop:getenv "AGENT") "1")))
-         :quiet)
+        ((agent-environment-p) :quiet)
         (t :spec)))
 
 (defmacro with-local-envs (env &body body)
