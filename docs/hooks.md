@@ -73,6 +73,11 @@ If `each-setup` signals an error, Rove skips the test body, runs
 `each-teardown`, `defhook :after`, and suite `teardown`, then lets the error
 leave the run.
 
+If `each-teardown` or `defhook :after` signals an error while an earlier exit
+is in progress, Rove preserves that exit and prints the cleanup error to
+`*error-output*`. A cleanup error with no earlier exit leaves the run. An
+error in a `defhook :after` hook skips the remaining `:after` hooks.
+
 Use `suite-around` to wrap the whole package run, including suite `setup` and
 `teardown`. Use `each-around` to wrap each selected `deftest` and its hooks.
 Both forms receive a zero-argument function. Call it exactly once within the

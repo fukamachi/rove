@@ -14,6 +14,7 @@
 (defvar *nested* nil)
 (defvar *fail-teardown* nil)
 (defvar *exit-test* nil)
+(defvar *failing-test-hooks* nil)
 
 (define-condition fixture-error (error) ()
   (:report (lambda (condition stream)
@@ -40,6 +41,12 @@
 
 (defun record-event (name)
   (push (list name *binding*) *events*))
+
+(defun test-hook-body (hook)
+  (when *failing-test-hooks*
+    (record-event hook)
+    (when (member hook *failing-test-hooks*)
+      (error "Fixture ~A failed" hook))))
 
 (defun hook-form (stream form system body)
   (format stream "(rove:~A ~S ~A)~%" form system body))
@@ -77,7 +84,12 @@
                      (run-test 'nested :style :none)
                      (run-tests '(nested) :style :none)) (ok t))
                  (deftest nested (rove/tests/system-hooks::record-event :nested)" stream))
-  (write-string " (ok t))" stream))
+  (write-string " (ok t))" stream)
+  (when (eq test :sample)
+    (write-string "
+                 (each-setup (rove/tests/system-hooks::test-hook-body :each-setup))
+                 (each-teardown (rove/tests/system-hooks::test-hook-body :each-teardown))
+                 (defhook :after (rove/tests/system-hooks::test-hook-body :after))" stream)))
 
 (defun call-with-hook-project (inferred-p function &key subsystem-p (hooks-p t))
   (call-with-cli-fixture
@@ -241,6 +253,58 @@
                        (run-error (lambda () (run system :style :none))))))
              (ok (= 1 (count :failing-teardown *events* :key #'first)))
              (ok (search message (get-output-stream-string *error-output*))))))))))
+
+(defun fixture-message-count (output)
+  (loop with marker = "Fixture "
+        for start = 0 then (+ position (length marker))
+        for position = (search marker output :start2 start)
+        while position
+        count position))
+
+(deftest per-test-cleanup-errors
+  (call-with-hook-project
+   t
+   (lambda (system first second root delegated)
+     (declare (ignore first second delegated))
+     (uiop:with-current-directory (root)
+       (dolist (*failing-test-hooks* '((:each-setup :each-teardown)
+                                      (:each-setup :after)
+                                      (:each-teardown :after)
+                                      (:each-teardown)
+                                      (:after)))
+         (destructuring-bind (primary &optional secondary) *failing-test-hooks*
+           (let ((message (format nil "Fixture ~A failed" primary))
+                 (secondary-message (when secondary
+                                      (format nil "Fixture ~A failed" secondary)))
+                 (events (apply #'system-events :parent
+                                :setup :each-setup
+                                (append (unless (eq primary :each-setup) '(:sample))
+                                        '(:each-teardown :after))))
+                 (rove/core/suite:*rove-error-output* nil)
+                 (*error-output* (make-string-output-stream)))
+             (assert-events events
+                            (lambda ()
+                              (let ((condition (run-error (lambda () (run system :style :none)))))
+                                (ok (string= message (princ-to-string condition))))))
+             (let ((errors (get-output-stream-string *error-output*)))
+               (ok (= (if secondary 1 0) (fixture-message-count errors)))
+               (when secondary-message
+                 (ok (search secondary-message errors))))
+             (assert-events events
+                            (lambda ()
+                              (multiple-value-bind (status errors) (cli-status system)
+                                (ok (= 2 status))
+                                (let* ((lines (uiop:split-string errors :separator '(#\Newline)))
+                                       (error-record (find-if (lambda (line)
+                                                                (uiop:string-prefix-p "ERROR " line))
+                                                              lines)))
+                                  (ok (and error-record (search message error-record)))
+                                  (ok (= (if secondary 2 1) (fixture-message-count errors)))
+                                  (when secondary-message
+                                    (ok (some (lambda (line)
+                                                (and (not (uiop:string-prefix-p "ERROR " line))
+                                                     (search secondary-message line)))
+                                              lines))))))))))))))
 
 (deftest system-around-errors-and-cleanup
   (call-with-hook-project
