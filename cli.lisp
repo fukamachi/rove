@@ -279,7 +279,7 @@ Example: rove my-app/tests::example-test"))
   (values nil nil))
 
 (defun finish-invocation (target invocation condition interrupted-reporter
-                          options allow-empty-p filtered-p unknown-name bailed-p)
+                          options allow-empty-p filtered-p unknown-name bailed-p around-entry-error-p)
   (let* ((target-label (let ((*print-pretty* nil)) (prin1-to-string target)))
          (interrupted-run-p
            (and condition
@@ -292,7 +292,7 @@ Example: rove my-app/tests::example-test"))
                      (some #'failed-result-p results)
                      (and (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
                           (rove/reporter/jsonl::invocation-plan-mismatch-p invocation)))))
-    (cond ((typep condition 'rove/core/run::no-target-tests)
+    (cond ((or around-entry-error-p (typep condition 'rove/core/run::no-target-tests))
            (values 2 condition results))
           ((and unknown-name (or (null condition) failed))
            (values 2 (make-condition 'simple-error
@@ -340,7 +340,10 @@ Example: rove my-app/tests::example-test"))
     (emit-test-record invocation stream (car entry) "duration" (cdr entry))))
 
 (defun run-selected-targets (targets invocation options stream)
-  (let ((rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*)))
+  (let* ((rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*))
+         (around-entry-error nil)
+         (rove/core/suite/package::*note-around-entry-error*
+           (lambda (condition) (setf around-entry-error condition))))
     (multiple-value-bind (condition interrupted-reporter info)
         (rove/core/run::call-with-run-options
          (lambda (allow-empty-p)
@@ -366,7 +369,8 @@ Example: rove my-app/tests::example-test"))
                 (finish-invocation (if (cdr targets) targets (first targets))
                                    invocation condition interrupted-reporter options
                                    (getf info :allow-empty-p) (getf info :filtered-p)
-                                   (getf info :unknown-rerun-name) (getf info :stopped-after))
+                                   (getf info :unknown-rerun-name) (getf info :stopped-after)
+                                   (and condition (eq condition around-entry-error)))
               (values status condition results info)))
         (error (condition) (values 2 condition nil info))))))
 
