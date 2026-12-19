@@ -347,19 +347,21 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (call-with-around-hook
      :package (package-name (suite-package suite)) :each-around (suite-each-around-function suite)
      (lambda ()
-       (unwind-protect
-            (progn
-              (mapc #'funcall (reverse *before-test-hooks*))
-              (mapc #'run-hook (reverse (suite-before-hooks suite)))
-              (unwind-protect
-                   (progn
-                     (when (suite-each-setup suite)
-                       (funcall (suite-each-setup suite)))
-                     (funcall function))
-                (when (suite-each-teardown suite)
-                  (funcall (suite-each-teardown suite)))))
-         (mapc #'run-hook (reverse (suite-after-hooks suite)))
-         (mapc #'funcall (reverse *after-test-hooks*)))))))
+       (call-with-teardown
+        (lambda ()
+          (mapc #'funcall (reverse *before-test-hooks*))
+          (mapc #'run-hook (reverse (suite-before-hooks suite)))
+          (call-with-teardown
+           (lambda ()
+             (when (suite-each-setup suite)
+               (funcall (suite-each-setup suite)))
+             (funcall function))
+           (lambda ()
+             (when (suite-each-teardown suite)
+               (funcall (suite-each-teardown suite))))))
+        (lambda ()
+          (mapc #'run-hook (reverse (suite-after-hooks suite)))
+          (mapc #'funcall (reverse *after-test-hooks*))))))))
 
 (defgeneric run-suite-tests (suite &key system-hooks)
   (:method (suite &key (system-hooks t))
