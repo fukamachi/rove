@@ -78,6 +78,7 @@
   (assert (rove:run :rove/tests/cli-target))
   (assert (rove:run :rove/tests/cli-target-lisp))
   (assert (rove:run :rove/tests/cli-target-multiple))
+  (assert (rove:run :rove/tests/cli-bare-system-target))
   (assert (rove:run :rove/tests/cli-rerun))
   (assert (rove:run :rove/tests/cli-bail))
   (assert (rove:run :rove/tests/cli-randomize))

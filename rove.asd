@@ -38,6 +38,7 @@
                "rove/tests/cli-target"
                "rove/tests/cli-target-lisp"
                "rove/tests/cli-target-multiple"
+               "rove/tests/cli-bare-system-target"
                "rove/tests/cli-rerun"
                "rove/tests/cli-bail"
                "rove/tests/cli-randomize"
