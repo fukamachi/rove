@@ -58,7 +58,32 @@ sbcl --noinform --non-interactive --eval '(require :asdf)' \
   --eval '(rove/cli:main)' --end-toplevel-options my-app/tests
 ```
 
-The target can be an ASDF system name, an `.asd` file, or a `.lisp` file.
+The target can be an ASDF system name, an `.asd` or `.lisp` file, a test
+package such as `my-app/tests/foo`, or a deftest such as
+`my-app/tests/foo::parse-int`. A bare name shared by a system and a package
+runs the system. Use `my-app/tests/foo::*` to select the package's deftests
+in that case.
+
+Rove looks for a system with the package's name, then for the longest system
+name found by removing slash-delimited suffixes. If neither exists, it uses
+`--system` or, when the current directory contains one `.asd` file, that
+file's `<name>/tests` system. An `.asd` passed to `--system` names its primary
+system. If the fallback system has no deftests, Rove follows its test-op
+delegation. System and file targets use their usual loaders regardless of
+`--system`.
+
+In `package::name`, `*` matches any sequence of characters. Quote wildcard
+targets in the shell. For example, `--system my-app/tests '*::parse-*'`
+selects matching deftests across that system's packages, and
+`'my-app/tests/foo::parse-*'` selects them in one package. A deftest that
+relies on another package's setup, an earlier deftest, or a test-op
+`:perform` can fail when run alone.
+
+A package or deftest target that matches no deftests exits with code `2`,
+including with `--list`. When the target matches deftests and other options
+filter all of them out, `--list` succeeds with an empty list.
+
+
 The CLI and `rove:run` default to `spec`. They default to `quiet` when
 `CLAUDECODE=1`, `CODEX_THREAD_ID` is nonempty, or `AGENT=1` at the time of the
 run. Set `ROVE_AGENT=0` to disable detection.
@@ -88,6 +113,7 @@ interrupted run.
 | --- | --- |
 | `--update-snapshots` | Rewrite differing inline snapshot literals on SBCL. |
 | `--list` | List the selected deftests as lowercase `package::name` lines. Rove loads the target to discover tests and skips suite hooks and test bodies. An empty list succeeds. |
+| `--system SYSTEM\|FILE.asd` | Load a system to resolve a package or wildcard target when its name does not identify a system. |
 | `--marks EXPR` | Filter with the same mark expression as `rove:run :marks`, for example `--marks '(and :db (not :slow))'`. |
 | `--shard I/N` | Run shard `I` of `N` with the same assignment as `rove:run :shard I :shards N`. The index is zero-based and must satisfy `0 <= I < N`. |
 | `--timeout SECONDS` | Set a positive default timeout per deftest, for example `--timeout 0.5`. A deftest's own `:timeout` takes precedence. Quiet timeout failures show the limit in the `ERROR` line. |
