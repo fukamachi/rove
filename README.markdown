@@ -64,6 +64,19 @@ package such as `my-app/tests/foo`, or a deftest such as
 runs the system. Use `my-app/tests/foo::*` to select the package's deftests
 in that case.
 
+Pass several system, package, or deftest targets to run their union with one
+report and one exit code. For example, `my-app/tests/bar my-app/tests/foo::one`
+selects the whole bar package and the `one` deftest from foo. Each selected
+deftest runs once, even if several targets match it. By default, systems run
+in alphabetical order by ASDF system name, and each system keeps its usual
+suite order. Directly selected packages outside those systems run afterward,
+in alphabetical order by package name. Use `--seed` or `--randomize` to
+shuffle the run.
+
+Rove resolves every target before running any deftest, suite setup, or hook.
+If any target cannot be resolved or matches no deftests, Rove names it and
+exits with code `2`. An `.asd` or `.lisp` file path must be the only target.
+
 Rove looks for a system with the package's name, then for the longest system
 name found by removing slash-delimited suffixes. If neither exists, it uses
 `--system` or, when the current directory contains one `.asd` file, that
@@ -112,8 +125,8 @@ interrupted run.
 | Option | Behavior |
 | --- | --- |
 | `--update-snapshots` | Rewrite differing inline snapshot literals on SBCL. |
-| `--list` | List the selected deftests as lowercase `package::name` lines. Rove loads the target to discover tests and skips suite hooks and test bodies. An empty list succeeds. |
-| `--system SYSTEM\|FILE.asd` | Load a system to resolve a package or wildcard target when its name does not identify a system. |
+| `--list` | List the selected deftests as lowercase `package::name` lines. Rove loads the targets to discover tests and skips suite hooks and test bodies. An empty list succeeds. |
+| `--system SYSTEM\|FILE.asd` | Load a fallback system for every package or wildcard target whose name does not identify a system. |
 | `--marks EXPR` | Filter with the same mark expression as `rove:run :marks`, for example `--marks '(and :db (not :slow))'`. |
 | `--shard I/N` | Run shard `I` of `N` with the same assignment as `rove:run :shard I :shards N`. The index is zero-based and must satisfy `0 <= I < N`. |
 | `--timeout SECONDS` | Set a positive default timeout per deftest, for example `--timeout 0.5`. A deftest's own `:timeout` takes precedence. Quiet timeout failures show the limit in the `ERROR` line. |

@@ -79,6 +79,8 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defvar *target-test-filter* nil)
 
+(defvar *collect-test-suites* nil)
+
 (defvar *shard* nil)
 (defvar *shard-count* nil)
 
@@ -246,6 +248,9 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (run-suite-tests (package-suite suite))))
 
 (defmethod run-suite-tests ((suite suite))
+  (when *collect-test-suites*
+    (funcall *collect-test-suites* nil suite)
+    (return-from run-suite-tests (values t nil)))
   (let* ((suite-name (suite-name suite))
          (*package* (suite-package suite))
          (tests (shuffle-for-run (selected-suite-tests suite))))
