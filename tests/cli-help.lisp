@@ -16,6 +16,9 @@
                 (rove/tests/cli-entry::capture-cli "--help")
               (ok (= 0 status))
               (ok (plusp (length usage)))
+              (with-input-from-string (stream usage)
+                (ok (equal "Guide: https://github.com/fukamachi/rove/blob/master/docs/agent-guide.md"
+                           (first (last (uiop:slurp-stream-lines stream))))))
               (ok (string= "" errors))
               (dolist (arguments
                        (list '("-h")
