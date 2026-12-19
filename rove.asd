@@ -30,6 +30,7 @@
                "rove/tests/summary"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
+               "rove/tests/quiet-line-start"
                "rove/tests/cli-entry"
                "rove/tests/cli-help"
                "rove/tests/cli-json"
