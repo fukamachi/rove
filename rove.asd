@@ -42,6 +42,7 @@
                "rove/tests/agent-default-reporter"
                "rove/tests/rove-ros-exit-codes"
                "rove/tests/rove-command"
+               "rove/tests/installer-fixes"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
                "rove/tests/drop-cl-ppcre"
