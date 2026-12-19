@@ -29,6 +29,7 @@
                "rove/tests/cli-rerun"
                "rove/tests/cli-bail"
                "rove/tests/cli-randomize"
+               "rove/tests/run-logic-in-core"
                "rove/tests/github-annotations"
                "rove/tests/agent-default-reporter"
                "rove/tests/rove-ros-exit-codes"

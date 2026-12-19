@@ -343,6 +343,11 @@ status zero.
 
 `:shard` / `:shards` split the selected tests across CI jobs. Each test is assigned to a shard by a hash of its name, so the split is stable across runs and balanced across suites. `shard` must be an integer with `0 <= shard < shards` (convert 1-based CI indices yourself). Suites with no selected tests are skipped entirely, including `setup` / `teardown`.
 
+`:rerun PATH` runs the deftests named in a failed-test file.
+`:failed-file PATH` writes the failed deftests to a file for a later rerun.
+`:durations N` adds the N slowest deftests and their times in seconds to `:durations` in the third return value.
+`:list t` adds the selected deftest names to `:tests` in the third return value without running them.
+
 ### run* (package-pattern &key style env)
 
 Same as `run` except it takes a pattern for test package names.
