@@ -72,6 +72,7 @@
   (assert (rove:run :rove/tests/cli-entry))
   (assert (rove:run :rove/tests/cli-json))
   (assert (rove:run :rove/tests/cli-select))
+  (assert (rove:run :rove/tests/cli-target))
   (assert (rove:run :rove/tests/cli-rerun))
   (assert (rove:run :rove/tests/cli-bail))
   (assert (rove:run :rove/tests/cli-randomize))
@@ -79,6 +80,7 @@
   (assert (rove:run :rove/tests/github-annotations))
   (assert (rove:run :rove/tests/agent-default-reporter))
   (assert (rove:run :rove/tests/rove-ros-exit-codes))
+  (assert (rove:run :rove/tests/rove-command))
   (assert (rove:run :rove/tests/snapshot))
   (assert (rove:run :rove/tests/report))
   #+sbcl

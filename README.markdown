@@ -11,7 +11,7 @@ This software is still BETA quality. The APIs will be likely to change.
 ## Differences from Prove
 
 * Supports ASDF package-inferred-system
-* Fewer dependencies (Only depends on Trivial-Gray-Streams and UIOP)
+* Depends on UIOP and, on implementations other than SBCL, Trivial-Gray-Streams.
 * Reports details of failure tests
 * Thread-support
 * Allows setup/teardown and before/after hooks
@@ -58,7 +58,32 @@ sbcl --noinform --non-interactive --eval '(require :asdf)' \
   --eval '(rove/cli:main)' --end-toplevel-options my-app/tests
 ```
 
-The target can be an ASDF system name, an `.asd` file, or a `.lisp` file.
+The target can be an ASDF system name, an `.asd` or `.lisp` file, a test
+package such as `my-app/tests/foo`, or a deftest such as
+`my-app/tests/foo::parse-int`. A bare name shared by a system and a package
+runs the system. Use `my-app/tests/foo::*` to select the package's deftests
+in that case.
+
+Rove looks for a system with the package's name, then for the longest system
+name found by removing slash-delimited suffixes. If neither exists, it uses
+`--system` or, when the current directory contains one `.asd` file, that
+file's `<name>/tests` system. An `.asd` passed to `--system` names its primary
+system. If the fallback system has no deftests, Rove follows its test-op
+delegation. System and file targets use their usual loaders regardless of
+`--system`.
+
+In `package::name`, `*` matches any sequence of characters. Quote wildcard
+targets in the shell. For example, `--system my-app/tests '*::parse-*'`
+selects matching deftests across that system's packages, and
+`'my-app/tests/foo::parse-*'` selects them in one package. A deftest that
+relies on another package's setup, an earlier deftest, or a test-op
+`:perform` can fail when run alone.
+
+A package or deftest target that matches no deftests exits with code `2`,
+including with `--list`. When the target matches deftests and other options
+filter all of them out, `--list` succeeds with an empty list.
+
+
 The CLI and `rove:run` default to `spec`. They default to `quiet` when
 `CLAUDECODE=1`, `CODEX_THREAD_ID` is nonempty, or `AGENT=1` at the time of the
 run. Set `ROVE_AGENT=0` to disable detection.
@@ -86,7 +111,9 @@ interrupted run.
 
 | Option | Behavior |
 | --- | --- |
+| `--update-snapshots` | Rewrite differing inline snapshot literals on SBCL. |
 | `--list` | List the selected deftests as lowercase `package::name` lines. Rove loads the target to discover tests and skips suite hooks and test bodies. An empty list succeeds. |
+| `--system SYSTEM\|FILE.asd` | Load a system to resolve a package or wildcard target when its name does not identify a system. |
 | `--marks EXPR` | Filter with the same mark expression as `rove:run :marks`, for example `--marks '(and :db (not :slow))'`. |
 | `--shard I/N` | Run shard `I` of `N` with the same assignment as `rove:run :shard I :shards N`. The index is zero-based and must satisfy `0 <= I < N`. |
 | `--timeout SECONDS` | Set a positive default timeout per deftest, for example `--timeout 0.5`. A deftest's own `:timeout` takes precedence. Quiet timeout failures show the limit in the `ERROR` line. |
@@ -136,6 +163,36 @@ of their own.
 ```common-lisp
 (ql:quickload :rove)
 ```
+
+On Linux with SBCL on `PATH`, install the standalone command:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fukamachi/rove/master/scripts/rove-installer.sh | sh
+```
+
+The installer puts Rove under `${XDG_DATA_HOME:-$HOME/.local/share}/rove`
+and prints the executable directory to add to `PATH`. Set `ROVE_HOME` to
+change the installation directory. The executable directory is chosen from
+`ROVE_BIN_DIR`, then `XDG_BIN_HOME`, then the installation's `bin/` directory.
+Set `ROVE_ARCHIVE` to download a different source archive.
+
+To run from an existing checkout, use `bin/rove` directly or run
+`scripts/install.sh` to link it into `ROVE_BIN_DIR`, `XDG_BIN_HOME`, or
+`$HOME/.local/bin`, in that order.
+
+Run `rove t.asd` from your project directory. Rove loads the project's
+`.qlot/setup.lisp` when present, otherwise it loads `$QUICKLISP_HOME/setup.lisp`
+when `QUICKLISP_HOME` is set. SBCL can run tests with no downloaded
+dependencies when the test system only needs Rove.
+
+Remove an archive installation with:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/fukamachi/rove/master/scripts/rove-uninstaller.sh | sh
+```
+
+Use the same `ROVE_HOME` or `XDG_DATA_HOME` setting you used for installation.
+The standalone command does not support `COVERAGE`.
 
 Optionally, install the binary with [Roswell](https://github.com/roswell/roswell/wiki):
 
@@ -373,7 +430,7 @@ Run the tests with `--update-snapshots`, or bind `rove:*update-snapshots*` to tr
 `rove:run`, `rove:run-suite` or `rove:run-test`:
 
 ```
-$ rove --update-snapshots tests.lisp
+$ rove --update-snapshots tests.asd
 ```
 
 ```common-lisp
@@ -389,12 +446,12 @@ $ rove --update-snapshots tests.lisp
 It rewrites a failing `matches`, and a failing `equal`, `equalp`, `string=`, `=`, `eql` or `eq`
 that compares a value with one literal. Recompile the file to use the new literal.
 
-When Rove cannot rewrite a literal, the assertion stays failed and the file does not change.
+Snapshot rewriting needs source locations from SBCL’s `compile-file`. When Rove cannot
+rewrite a literal, the assertion stays failed and the file does not change.
 
 ## Coverage report
 
-Coverage report can be enabled by setting the environment variable COVERAGE other than an empty string.
-This feature is an experimental and supported only for SBCL (The option is just ignored for other implementations).
+The Roswell command can generate an experimental coverage report on SBCL. Set `COVERAGE` to a nonempty value.
 
 ```
 $ COVERAGE=1 rove example.asd

@@ -19,6 +19,7 @@
                 #:make-shuffle-state
                 #:shuffle-state-seed
                 #:shuffle-for-run
+                #:*target-test-filter*
                 #:*test-filter*
                 #:*before-test-hooks*
                 #:*after-test-hooks*)
@@ -77,20 +78,31 @@
     (declare (ignore stats))
     (funcall function)))
 
-(defun find-test-system (system)
+(defun find-test-system (system &optional (error-p t))
   (call-with-report-phase *stats* :load (string-downcase system) nil
-                          (lambda () (asdf:find-system system))))
+                          (lambda () (asdf:find-system system error-p))))
+
+(defun quickload-function ()
+  (let ((package (find-package "QUICKLISP")))
+    (when package
+      (let ((symbol (find-symbol "QUICKLOAD" package)))
+        (when (and symbol (fboundp symbol))
+          (fdefinition symbol))))))
+
+(defun load-system (name &rest quickload-options)
+  (let ((quickload (quickload-function)))
+    (if quickload
+        (apply quickload name quickload-options)
+        (asdf:load-system name))))
 
 (defun load-test-system (system)
   (let ((system-name (asdf:component-name system)))
-    #+quicklisp
-    (if *verbose-system-load*
-        (ql:quickload system-name :verbose t :prompt nil)
-        (ql:quickload system-name :silent (not *capture-system-load-output*)))
-    (cond (*update-snapshots*
-           (load-system-for-snapshot-update system))
-          #-quicklisp
-          (t (asdf:load-system system-name)))))
+    (when (or (not *update-snapshots*) (quickload-function))
+      (if *verbose-system-load*
+          (load-system system-name :verbose t :prompt nil)
+          (load-system system-name :silent (not *capture-system-load-output*))))
+    (when *update-snapshots*
+      (load-system-for-snapshot-update system))))
 
 (defgeneric run-system (system)
   (:method ((system symbol))
@@ -121,8 +133,9 @@
            (with-context (context :name system-name :kind :system)
              (typecase system
                (asdf:package-inferred-system
-                (dolist (package (shuffle-for-run (inferred-system-packages system)))
-                  (run-and-count-suite (package-suite package))))
+                (let ((packages (inferred-system-packages system (not (null *target-test-filter*)))))
+                  (dolist (package (shuffle-for-run packages))
+                    (run-and-count-suite (package-suite package)))))
                (otherwise
                 (dolist (suite (shuffle-for-run (system-suites system)))
                   (run-and-count-suite suite))))))

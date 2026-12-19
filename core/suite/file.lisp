@@ -110,8 +110,10 @@ translations may be reconfigured during an interactive session."
               (uiop:lispize-pathname pathname)))))))
 
 
-(defun system-component-p (system-name component-name)
+(defun system-component-p (system-name component-name strict-prefix-p)
   (and (< (length system-name) (length component-name))
+       (or (not strict-prefix-p)
+           (char= #\/ (char component-name (length system-name))))
        (string= system-name
                 component-name
                 :end2 (length system-name))))
@@ -124,7 +126,7 @@ translations may be reconfigured during an interactive session."
      (mapcan #'component-source-files
              (copy-seq (asdf:component-children component))))))
 
-(defun package-inferred-system-component-names (system-designator)
+(defun package-inferred-system-component-names (system-designator &optional strict-prefix-p)
   (let ((system (asdf:find-system system-designator)))
     (let ((already-seen (make-hash-table :test 'equal))
           (deps (mapcar #'string-downcase (asdf:component-sideway-dependencies system)))
@@ -132,17 +134,19 @@ translations may be reconfigured during an interactive session."
       (let ((system-component-names
               (remove-if-not (lambda (name)
                                (and (not (gethash name already-seen))
-                                    (system-component-p system-name name)))
+                                    (system-component-p system-name name strict-prefix-p)))
                              deps)))
         (dolist (comp system-component-names)
           (setf (gethash comp already-seen) t))
-        (append (mapcan #'package-inferred-system-component-names system-component-names)
+        (append (mapcan (lambda (name)
+                          (package-inferred-system-component-names name strict-prefix-p))
+                        system-component-names)
                 system-component-names)))))
 
-(defun package-inferred-system-files (system)
+(defun package-inferred-system-files (system strict-prefix-p)
   (mapcar (lambda (name)
             (first (asdf:component-children (asdf:find-system name))))
-          (package-inferred-system-component-names system)))
+          (package-inferred-system-component-names system strict-prefix-p)))
 
 (defun system-load-force (system-designator)
   (let* ((system (asdf:find-system system-designator))
@@ -188,12 +192,12 @@ translations may be reconfigured during an interactive session."
       (when (probe-file output)
         (delete-file output)))))
 
-(defun system-source-files (system)
+(defun system-source-files (system &optional strict-prefix-p)
   "The CL-SOURCE-FILE components of SYSTEM, or of its subsystems if it is a
 package-inferred system."
   (etypecase system
     (asdf:package-inferred-system
-     (package-inferred-system-files system))
+     (package-inferred-system-files system strict-prefix-p))
     (asdf:system (component-source-files system))))
 
 (defun system-files (system)
@@ -262,8 +266,9 @@ package-inferred system."
 (defun system-packages (system)
   (ordered-packages (mapcar #'source-file-packages (system-source-files system))))
 
-(defun inferred-system-packages (system)
-  (let* ((dependencies (mapcar #'source-file-packages (system-source-files system)))
+(defun inferred-system-packages (system &optional strict-prefix-p)
+  (let* ((dependencies (mapcar #'source-file-packages
+                               (system-source-files system strict-prefix-p)))
          (own-groups (remove-if-not #'cdr
                                     (mapcar #'source-file-packages
                                             (component-source-files system))))
