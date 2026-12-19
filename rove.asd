@@ -31,6 +31,7 @@
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
                "rove/tests/cli-entry"
+               "rove/tests/cli-help"
                "rove/tests/cli-json"
                "rove/tests/cli-select"
                "rove/tests/cli-target"

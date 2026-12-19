@@ -70,6 +70,7 @@
   (assert (rove:run :rove/tests/summary-deftest-names))
   (assert (rove:run :rove/tests/quiet-reporter))
   (assert (rove:run :rove/tests/cli-entry))
+  (assert (rove:run :rove/tests/cli-help))
   (assert (rove:run :rove/tests/cli-json))
   (assert (rove:run :rove/tests/cli-select))
   (assert (rove:run :rove/tests/cli-target))
