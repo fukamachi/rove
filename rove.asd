@@ -16,6 +16,7 @@
   :class :package-inferred-system
   :depends-on ("rove"
                "bordeaux-threads"
+               "cl-ppcre"
                "rove/tests/main"
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
@@ -33,6 +34,7 @@
                "rove/tests/agent-default-reporter"
                "rove/tests/current-behavior"
                "rove/tests/cheaper-ok"
+               "rove/tests/drop-cl-ppcre"
                "rove/tests/drop-dissect"
                "rove/tests/drop-bordeaux-threads"
                "rove/tests/stream-write-string"

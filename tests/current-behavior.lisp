@@ -1,5 +1,6 @@
 (defpackage #:rove/tests/current-behavior
   (:use #:cl #:rove)
+  (:import-from #:cl-ppcre)
   (:import-from #:rove/core/stats #:*stats* #:stats #:stats-results)
   (:import-from #:rove/core/suite/package #:suite-tests))
 (in-package #:rove/tests/current-behavior)
