@@ -398,6 +398,7 @@ Example: rove my-app/tests::example-test"))
          (values status condition run-info))))))
 
 (defun report-error (condition invocation)
+  (rove/reporter/quiet::finish-bypass-lines)
   (format *error-output* "ERROR ~A~@[  log: ~A~]~%"
           (rove/reporter/quiet::escape-field
            (handler-case (princ-to-string condition)
@@ -405,10 +406,10 @@ Example: rove my-app/tests::example-test"))
           (let ((path (rove/reporter/quiet::invocation-log-path invocation)))
             (when path (rove/reporter/quiet::escape-field (namestring path))))))
 
-(defun run-cli (arguments)
+(defun run-cli-with-reporting (arguments)
   (when (help-requested-p arguments)
     (print-usage)
-    (return-from run-cli 0))
+    (return-from run-cli-with-reporting 0))
   (let ((invocation nil)
         (plain-list-p nil)
         (rove:*default-reporter* (rove::resolve-default-reporter))
@@ -450,6 +451,10 @@ Example: rove my-app/tests::example-test"))
       (cond (condition (report-error condition invocation))
             (plain-list-p (delete-file (rove/reporter/quiet::invocation-log-path invocation))))
       status)))
+
+(defun run-cli (arguments)
+  (rove/reporter/quiet::call-with-bypass-output
+   (lambda () (run-cli-with-reporting arguments))))
 
 (defun main ()
   (uiop:quit (run-cli (uiop:command-line-arguments))))

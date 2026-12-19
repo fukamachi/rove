@@ -39,6 +39,37 @@
         finally (return stream)))
 
 (defvar *log-copy-stream* nil)
+(defvar *bypass-streams* nil)
+
+(defun call-with-bypass-output (function)
+  (if *bypass-streams*
+      (funcall function)
+      (let ((*bypass-streams* nil)
+            (terminal (resolve-stream *terminal-io*)))
+        (flet ((track (stream)
+                 (let* ((stream (resolve-stream stream))
+                        (entry (assoc stream *bypass-streams*)))
+                   (or (cdr entry)
+                       (let ((copy (make-broadcast-stream stream (make-string-output-stream))))
+                         (push (cons stream copy) *bypass-streams*)
+                         copy)))))
+          (let ((*terminal-io*
+                  (make-two-way-stream terminal
+                                       (track (if (typep terminal 'two-way-stream)
+                                                  (two-way-stream-output-stream terminal)
+                                                  terminal))))
+                #+sbcl (sb-sys:*stdout* (track sb-sys:*stdout*))
+                #+sbcl (sb-sys:*stderr* (track sb-sys:*stderr*)))
+            (funcall function))))))
+
+(defun finish-bypass-lines ()
+  (loop for (destination . copy) in *bypass-streams*
+        for mirror = (second (broadcast-stream-streams copy))
+        for text = (get-output-stream-string mirror)
+        when (plusp (length text))
+          do (unless (char= (char text (1- (length text))) #\Newline)
+               (terpri destination))
+             (finish-output destination)))
 
 (defgeneric call-with-quiet-log (reporter function))
 
@@ -79,7 +110,8 @@
              (unwind-protect (call-next-method)
                (setf (reporter-output reporter) nil
                      (reporter-stream reporter) stream))))
-          (t (call-with-quiet-log reporter #'call-next-method)))))
+          (t (call-with-bypass-output
+              (lambda () (call-with-quiet-log reporter #'call-next-method)))))))
 
 (defun shared-output-p (reporter)
   (let ((invocation rove/reporter::*report-invocation*))
@@ -195,6 +227,7 @@
   (let ((seen (quiet-output-reported (reporter-output reporter)))
         (stream (reporter-stream reporter)))
     (unless (gethash failure seen)
+      (finish-bypass-lines)
       (print-failure stream seen failure "setup" nil)
       (finish-output stream))))
 
@@ -213,6 +246,7 @@
          (seconds (/ (- (get-internal-real-time) (quiet-output-start-time output))
                      internal-time-units-per-second)))
     (finish-output *standard-output*)
+    (finish-bypass-lines)
     (format stream "TOTAL ~D tests: ~D passed, ~D failed, ~D skipped (~,2Fs)  log: ~A~%"
             total passed failed skipped seconds
             (namestring (quiet-output-log-path output)))

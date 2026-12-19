@@ -85,7 +85,8 @@
          (end (member "```" block :test #'equal)))
     (unless (and end (not (eq block end)))
       (error "Missing shell command under Running from SBCL."))
-    (format nil "~{~A~^~%~}" (ldiff block end))))
+    (string-right-trim '(#\Space #\Tab #\Return #\Newline)
+                       (format nil "~{~A~^~%~}" (ldiff block end)))))
 
 #+(and sbcl unix)
 (defun loaded-source-registry ()
