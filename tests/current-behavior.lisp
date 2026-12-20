@@ -62,6 +62,9 @@ sample
 
 0) SAMPLE
    Expect (= (1+ X) 12) to be true.
+
+         left:  11
+         right: 12
      (= #1=(1+ X) 12)
          X = 10
          #1# = 11
@@ -76,6 +79,9 @@ Summary:
 
 0) SAMPLE
    Expect (= (1+ X) 12) to be true.
+
+         left:  11
+         right: 12
      (= #1=(1+ X) 12)
          X = 10
          #1# = 11

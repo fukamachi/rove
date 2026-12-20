@@ -14,6 +14,13 @@ An assertion checks an expectation and records the result.
 ;-> × 0) Expect (= A 0) to be true.
 ```
 
+When a comparison with `equal`, `equalp`, `string=`, `string-equal`, `eql` or
+`=` fails, Rove also prints its first argument as `left:` and its second as
+`right:`. Multi-line strings are printed as a line diff.
+
+Rove shortens long values. To see more of them, bind `*print-length*` and
+`*print-level*`.
+
 ### ng (form &optional description)
 
 ```common-lisp
@@ -135,7 +142,7 @@ See [Test hooks](hooks.md#package-hooks) for setup and cleanup.
 
 ## Running tests
 
-### run (system &key style env marks shard shards)
+### run (system &key style env marks shard shards junit-file)
 
 `rove:run` takes an ASDF system designator. A package name works only if
 ASDF can resolve it as a system name, as it can for a package-inferred
@@ -150,6 +157,8 @@ package object, symbol, or string) to `rove:run-suite`.
 (run :myapp/tests :style :quiet)                ; Failure lines and a final total.
 (run :myapp/tests :style :jsonl)                ; JSON Lines for programs.
 (run :myapp/tests :style :none)                 ; Minimal test output with filenames only.
+(run :myapp/tests :style :junit)                ; JUnit XML on standard output.
+(run :myapp/tests :junit-file #p"report.xml")   ; The usual output, plus a JUnit XML file.
 (run :myapp/tests :marks '(not :slow))
 (run :myapp/tests :shard 0 :shards 4)
 (run :myapp/tests :env '(("APP_ENV" . "test")))
@@ -185,6 +194,15 @@ selected tests, including their setup and teardown.
 ```common-lisp
 (run* "myapp/tests/*")
 ```
+
+## JUnit XML
+
+`:junit-file` writes a JUnit XML report in addition to the output of `:style`.
+Each package is a `<testsuite>` and each `deftest` is a `<testcase>`.
+
+`:style :junit` prints the XML on standard output, with `diag` messages in
+`<system-out>`. Output that the tests write themselves gets mixed into it, so
+use `:junit-file` when another program reads the report.
 
 ## Timing
 

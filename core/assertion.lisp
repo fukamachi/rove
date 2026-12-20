@@ -4,6 +4,9 @@
         #:rove/core/stats
         #:rove/core/result)
   (:shadow #:continue)
+  (:import-from #:rove/core/diff
+                #:comparison-form-p
+                #:maybe-value-diff)
   (:import-from #:rove/core/snapshot
                 #:matches
                 #:*update-snapshots*
@@ -99,7 +102,7 @@
   (format nil "Expect ~W~:[~; not~] to match its snapshot." (first args) negative))
 
 (defun %okng-record (form result arguments steps stacks reason duration desc class-fn positive source-location
-                     &optional forced-class snapshot)
+                     &optional forced-class snapshot operands)
   (let* ((class (or forced-class
                     (funcall class-fn
                              (if (eq result *fail*)
@@ -122,7 +125,13 @@
                           :labels (and *stats*
                                        (stats-context-labels *stats*))
                           :negative (not positive)
-                          :source-location source-location)))
+                          :source-location source-location
+                          :diff
+                          (when (and positive operands (null forced-class)
+                                     (subtypep class 'failed)
+                                     (not (eq result *fail*))
+                                     (not (failed-operand-p operands)))
+                            (maybe-value-diff form operands)))))
     (when snapshot
       (remember-snapshot *stats* snapshot assertion class))
     (let ((*suppress-assertion-printing* (or snapshot *suppress-assertion-printing*)))
@@ -186,8 +195,10 @@
                             desc)))))))))
     (%okng-record form result arguments steps nil nil duration (or diagnostic desc)
                   class-fn t location
-                  (when diagnostic 'literal-snapshot-failure)
-                  snapshot)))
+                  (cond (snapshot 'rove/core/result::provisional-assertion)
+                        (diagnostic 'literal-snapshot-failure))
+                  snapshot
+                  operands)))
 
 (defun call-with-assertion (evaluate recording-options form steps positive location
                             &optional snapshot-expected literal-index package-name source)
@@ -225,7 +236,8 @@
                  (duration (rove/core/stats::calc-duration start)))
              (multiple-value-bind (desc class-fn) (funcall recording-options)
                (%okng-record form result arguments steps nil nil duration
-                             desc class-fn positive location)))))))))
+                             desc class-fn positive location
+                             nil nil (inspection-operands inspection))))))))))
 
 (defmacro %okng (form desc class-fn positive &optional literal-updates)
   (let* ((literal-index (when literal-updates (literal-expectation-index form)))
@@ -243,7 +255,8 @@
         (declare (ignorable ,inspection))
         ,(if snapshot-p
              (second expanded-form)
-             `(form-inspect ,expanded-form ,inspection ,literal-index)))
+             `(form-inspect ,expanded-form ,inspection
+                            ,(or literal-index (comparison-form-p expanded-form)))))
       (lambda () (values ,desc ,class-fn))
       ',expanded-form
       ',(reverse steps)
