@@ -77,6 +77,7 @@
   (assert (rove:run :rove/tests/cli-entry))
   (assert (rove:run :rove/tests/cli-help))
   (assert (rove:run :rove/tests/cli-json))
+  (assert (rove:run :rove/tests/cli-junit))
   (assert (rove:run :rove/tests/cli-select))
   (assert (rove:run :rove/tests/cli-target))
   (assert (rove:run :rove/tests/cli-target-lisp))

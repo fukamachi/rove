@@ -10,11 +10,12 @@
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet)
   (:import-from #:rove/reporter/jsonl)
+  (:import-from #:rove/reporter/junit #:write-junit-report)
   (:export #:main))
 (in-package #:rove/cli)
 
 (defstruct cli-options
-  list-tests marks shard shards timeout durations failed-file rerun bail seed system)
+  list-tests marks shard shards timeout durations failed-file junit-file rerun bail seed system)
 
 (defun reject-reader-label (stream subchar argument)
   (declare (ignore stream subchar argument))
@@ -38,13 +39,18 @@
     (error "Missing value after ~A." option))
   (handler-case
       (cond
-        ((member option '("--failed-file" "--rerun") :test #'string=)
+        ((member option '("--failed-file" "--junit-file" "--rerun") :test #'string=)
          (when (zerop (length text))
            (error "Expected a file path."))
-         (let ((path (merge-pathnames text directory)))
-           (if (string= option "--failed-file")
-               (setf (cli-options-failed-file options) path)
-               (setf (cli-options-rerun options) path))))
+         (let ((path (merge-pathnames (if (string= option "--junit-file")
+                                          (uiop:parse-native-namestring text)
+                                          text)
+                                      directory)))
+           (cond ((string= option "--failed-file")
+                  (setf (cli-options-failed-file options) path))
+                 ((string= option "--junit-file")
+                  (setf (cli-options-junit-file options) path))
+                 (t (setf (cli-options-rerun options) path)))))
         ((string= option "--system")
          (when (zerop (length text))
            (error "Expected a system name or .asd file."))
@@ -90,7 +96,7 @@
 (defun option-value-kind (argument)
   (cond ((member argument '("-r" "--reporter") :test #'string=) :reporter)
         ((member argument '("--marks" "--shard" "--timeout" "--durations"
-                           "--failed-file" "--rerun" "--bail" "--seed" "--system")
+                           "--failed-file" "--junit-file" "--rerun" "--bail" "--seed" "--system")
                  :test #'string=)
          :option)))
 
@@ -108,7 +114,7 @@
 Targets: system, package, package::name, .asd file, or .lisp file.
 
 Options:
-  -r, --reporter REPORTER    Select quiet, spec, dot, or jsonl.
+  -r, --reporter REPORTER    Select quiet, spec, dot, jsonl, or junit.
   --disable-colors           Turn off colors.
   --update-snapshots         Rewrite differing inline snapshots on SBCL.
   --list                     List selected deftests without running them.
@@ -121,6 +127,7 @@ Options:
   --seed N                   Shuffle with the given non-negative seed.
   --durations N              Show the N slowest deftests.
   --failed-file PATH         Write failed deftest names to PATH.
+  --junit-file PATH          Write a JUnit XML report to PATH.
   --rerun PATH               Run the deftests named in PATH.
   -h, --help                 Print this usage text.
 
@@ -139,14 +146,15 @@ Example: rove my-app/tests::example-test")
           while argument
           for value-kind = (option-value-kind argument)
           for value = (when value-kind (pop arguments))
-          when (or (null parse-error) (string= argument "--failed-file"))
+          when (or (null parse-error)
+                   (member argument '("--failed-file" "--junit-file") :test #'string=))
             do (handler-case
                    (cond
                      ((eq value-kind :reporter)
                       (unless value
                         (error "Missing reporter after ~A." argument))
                       (setf rove:*default-reporter*
-                            (or (find value '(:quiet :spec :dot :jsonl) :test #'string-equal)
+                            (or (find value '(:quiet :spec :dot :jsonl :junit) :test #'string-equal)
                                 (error "Unknown reporter ~S." value))))
                      ((string= argument "--disable-colors")
                       (setf colors nil))
@@ -383,21 +391,88 @@ Example: rove my-app/tests::example-test")
               (values status condition results info)))
         (error (condition) (values 2 condition nil info))))))
 
-(defun run-invocation (targets invocation parse-error options stream)
+#+(and sbcl unix)
+(progn
+  (sb-alien:define-alien-routine ("dup" %dup) sb-alien:int
+    (fd sb-alien:int))
+
+  (sb-alien:define-alien-routine ("dup2" %dup2) sb-alien:int
+    (source sb-alien:int) (destination sb-alien:int))
+
+  (sb-alien:define-alien-routine ("fcntl" %fcntl) sb-alien:int
+    (fd sb-alien:int) (command sb-alien:int)
+    #+(and darwin arm64) &optional
+    (flags sb-alien:int))
+
+  (sb-alien:define-alien-routine ("close" %close) sb-alien:int
+    (fd sb-alien:int))
+
+  (defun check-descriptor-call (result operation)
+    (when (= -1 result)
+      (error "~A: ~A" operation (sb-int:strerror (sb-alien:get-errno))))
+    result))
+
+(defun call-with-muted-stdout-descriptor (function)
+  #-(and sbcl unix) (funcall function)
+  #+(and sbcl unix)
+  (let* ((stdout-fd 1)
+         (f-setfd #+haiku 4 #-haiku 2)
+         (fd-cloexec 1)
+         (saved-stdout (check-descriptor-call (%dup stdout-fd) "dup(1)"))
+         (muted-p nil))
+    (unwind-protect
+         (progn
+           (check-descriptor-call (%fcntl saved-stdout f-setfd fd-cloexec)
+                                  "fcntl(F_SETFD, FD_CLOEXEC)")
+           (unwind-protect
+                (progn
+                  (with-open-file (sink #p"/dev/null" :direction :output :if-exists :overwrite)
+                    (check-descriptor-call (%dup2 (sb-sys:fd-stream-fd sink) stdout-fd)
+                                           "dup2 while muting stdout")
+                    (setf muted-p t))
+                  (funcall function))
+             (when muted-p
+               (check-descriptor-call (%dup2 saved-stdout stdout-fd)
+                                      "dup2 while restoring stdout"))))
+      (check-descriptor-call (%close saved-stdout) "close saved stdout"))))
+
+(defun call-with-junit-worker-output (function)
+  #-sbcl (funcall function)
+  #+sbcl
+  (let ((stdout (sb-ext:symbol-global-value 'sb-sys:*stdout*))
+        (terminal (sb-ext:symbol-global-value '*terminal-io*))
+        (sink (make-broadcast-stream)))
+    (unwind-protect
+         (progn
+           (setf (sb-ext:symbol-global-value 'sb-sys:*stdout*) sink
+                 (sb-ext:symbol-global-value '*terminal-io*) (make-two-way-stream terminal sink))
+           (call-with-muted-stdout-descriptor function))
+      (setf (sb-ext:symbol-global-value 'sb-sys:*stdout*) stdout
+            (sb-ext:symbol-global-value '*terminal-io*) terminal))))
+
+(defun run-invocation (targets invocation parse-error options stream junit-p)
   (rove/reporter::call-with-report-invocation
    invocation
    (lambda ()
-     (let ((*trace-output* (if (member rove:*default-reporter* '(:quiet :jsonl))
+     (let ((*terminal-io* (if junit-p
+                             (make-two-way-stream *terminal-io* *standard-output*)
+                             *terminal-io*))
+           #+sbcl (sb-sys:*stdout* (if junit-p *standard-output* sb-sys:*stdout*))
+           (*trace-output* (if (member rove:*default-reporter* '(:quiet :jsonl))
                               *standard-output*
                               *trace-output*)))
        (multiple-value-bind (status condition results run-info)
            (cond (parse-error (values 2 parse-error))
                  (t (handler-case
-                        (run-selected-targets targets invocation options stream)
+                        (flet ((run () (run-selected-targets targets invocation options stream)))
+                          (if junit-p (call-with-junit-worker-output #'run) (run)))
                       (error (condition) (values 2 condition)))))
          (handler-case
-             (rove/core/run::write-failed-file (cli-options-failed-file options) status condition results
-                                (or (getf run-info :stopped-after) (cli-options-list-tests options)))
+             (progn
+               (when (and (= status 2) (cli-options-list-tests options))
+                 (check-junit-destination options))
+               (rove/core/run::write-failed-file (cli-options-failed-file options) status condition results
+                                  (or (getf run-info :stopped-after) (cli-options-list-tests options))))
            (error (write-error)
              (setf status 2 condition write-error)))
          (handler-case
@@ -408,7 +483,7 @@ Example: rove my-app/tests::example-test")
                     (rove/reporter::finish-report-invocation invocation results)))
            (error (report-error)
              (setf status 2 condition report-error)))
-         (values status condition run-info))))))
+         (values status condition run-info results))))))
 
 (defun report-error (condition invocation)
   (rove/reporter/quiet::finish-bypass-lines)
@@ -418,6 +493,59 @@ Example: rove my-app/tests::example-test")
              (error () (princ-to-string (type-of condition)))))
           (let ((path (rove/reporter/quiet::invocation-log-path invocation)))
             (when path (rove/reporter/quiet::escape-field (namestring path))))))
+
+(defun check-junit-destination (options)
+  (let ((junit (cli-options-junit-file options))
+        (failed (cli-options-failed-file options)))
+    (when (and junit failed)
+      (flet ((resolve-parent (path)
+               (let ((parent (uiop:directory-exists-p (uiop:pathname-directory-pathname path))))
+                 (if parent (make-pathname :directory (pathname-directory parent) :defaults path)
+                     path))))
+        (when (or (equal (resolve-parent junit) (resolve-parent failed))
+                  (let ((existing (probe-file junit)))
+                    (and existing (equal existing (probe-file failed)))))
+          (error "--junit-file and --failed-file must name different files."))))))
+
+(defun write-junit-stdout (stream xml)
+  (when stream
+    (write-string xml stream)
+    (finish-output stream)))
+
+(defun validate-junit-file-path (path)
+  (when (or (uiop:directory-pathname-p path) (uiop:directory-exists-p path))
+    (error "Expected a file path for --junit-file, got ~A." path))
+  #+(and sbcl unix)
+  (multiple-value-bind (exists info) (sb-unix:unix-lstat (uiop:native-namestring path))
+    (unless (or exists (= info sb-unix:enoent))
+      (error "Invalid --junit-file path ~A: ~A" path (sb-int:strerror info)))))
+
+(defun emit-junit (stream path results)
+  (when (or stream path)
+    (when path (validate-junit-file-path path))
+    (let ((xml (with-output-to-string (out)
+                 (write-junit-report out results))))
+      (cond (path
+             (uiop:with-temporary-file (:stream out :pathname staging
+                                        :directory (uiop:pathname-directory-pathname path)
+                                        :type :unspecific :direction :output
+                                        :external-format :utf-8)
+               (write-string xml out)
+               :close-stream
+               (if stream
+                   (write-junit-stdout stream xml)
+                   (finish-output *standard-output*))
+               (uiop:rename-file-overwriting-target staging path)))
+            (t (write-junit-stdout stream xml))))))
+
+(defun make-cli-invocation (stream)
+  (case rove:*default-reporter*
+    (:quiet (rove/reporter/quiet::make-quiet-invocation stream))
+    (:jsonl (rove/reporter/jsonl::make-jsonl-invocation stream))
+    (otherwise
+     (make-instance 'rove/reporter::report-invocation
+                    :run-style rove:*default-reporter*
+                    :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))
 
 (defun run-cli-with-reporting (arguments)
   (when (help-requested-p arguments)
@@ -435,23 +563,28 @@ Example: rove my-app/tests::example-test")
         (handler-case
             (multiple-value-bind (targets rove:*enable-colors* options parse-error)
                 (parse-arguments arguments)
+              (when (or parse-error (not (cli-options-list-tests options)))
+                (check-junit-destination options))
               (when (and parse-error (not (eq rove:*default-reporter* :jsonl)))
                 (rove/core/run::write-failed-file (cli-options-failed-file options) 2 parse-error nil nil)
                 (error parse-error))
               (setf plain-list-p (and options (cli-options-list-tests options)
                                       (not (eq rove:*default-reporter* :jsonl))))
-              (when plain-list-p
-                (setf rove:*default-reporter* :quiet))
-              (setf invocation
-                    (case rove:*default-reporter*
-                      (:quiet (rove/reporter/quiet::make-quiet-invocation
-                               (if plain-list-p (make-broadcast-stream) *standard-output*)))
-                      (:jsonl (rove/reporter/jsonl::make-jsonl-invocation *standard-output*))
-                      (otherwise
-                       (make-instance 'rove/reporter::report-invocation
-                                      :run-style rove:*default-reporter*
-                                      :load-stats (rove/reporter::make-reporter rove:*default-reporter*)))))
-              (run-invocation targets invocation parse-error options *standard-output*))
+              (let* ((junit-p (and (not plain-list-p) (eq rove:*default-reporter* :junit)))
+                     (silent-p (or plain-list-p junit-p))
+                     (rove:*default-reporter* (if silent-p :quiet rove:*default-reporter*)))
+                (setf invocation (make-cli-invocation
+                                  (if silent-p (make-broadcast-stream) *standard-output*)))
+                (multiple-value-bind (status condition run-info results)
+                    (run-invocation targets invocation parse-error options
+                                    (if junit-p *error-output* *standard-output*) junit-p)
+                  (unless (or (= status 2) (cli-options-list-tests options))
+                    (emit-junit (when junit-p *standard-output*)
+                                (cli-options-junit-file options)
+                                (if (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
+                                    (append results (rove/reporter/jsonl::invocation-summary-failures invocation))
+                                    results)))
+                  (values status condition run-info))))
           (error (condition)
             (values 2 condition)))
       (let ((stopped-after (getf run-info :stopped-after))
@@ -462,7 +595,9 @@ Example: rove my-app/tests::example-test")
         (when seed
           (format *error-output* "Randomized order. Replay with --seed ~D~%" seed)))
       (cond (condition (report-error condition invocation))
-            (plain-list-p (delete-file (rove/reporter/quiet::invocation-log-path invocation))))
+            (plain-list-p (delete-file (rove/reporter/quiet::invocation-log-path invocation)))
+            ((eq rove:*default-reporter* :junit)
+             (uiop:delete-file-if-exists (rove/reporter/quiet::invocation-log-path invocation))))
       status)))
 
 (defun run-cli (arguments)

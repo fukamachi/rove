@@ -15,7 +15,8 @@
    (recorded :initform (make-hash-table :test 'eq) :reader recorded)))
 
 (defclass jsonl-invocation (rove/reporter/quiet::quiet-invocation)
-  ((plan-mismatch :initform nil :accessor invocation-plan-mismatch-p))
+  ((plan-mismatch :initform nil :accessor invocation-plan-mismatch-p)
+   (summary-failures :initform nil :accessor invocation-summary-failures))
   (:default-initargs :run-style :jsonl))
 
 (defun make-jsonl-invocation (stream)
@@ -135,7 +136,15 @@
   (when (and plan (/= plan actual))
     (let ((invocation rove/reporter::*report-invocation*))
       (when (typep invocation 'jsonl-invocation)
-        (setf (invocation-plan-mismatch-p invocation) t)))
+        (setf (invocation-plan-mismatch-p invocation) t)
+        (unless test
+          (push (make-instance 'rove/core/result:failed-test
+                               :name "Plan mismatch" :description nil
+                               :results (list (make-instance 'rove/core/result:failed-assertion
+                                                             :form nil
+                                                             :desc (format nil "Planned ~D tests, ran ~D."
+                                                                           plan actual))))
+                (invocation-summary-failures invocation)))))
     (emit reporter
           (append (failure-fields "plan-mismatch" package test descriptions nil nil nil)
                   (list (cons "planned" plan) (cons "actual" actual))))))
