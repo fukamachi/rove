@@ -78,6 +78,15 @@ Returns the failed assertions it recorded."
         (rove/core/diff:*diff-print-length* nil))
     (ng (search "..." (format-value-diff (make-list 1000 :initial-element 0) nil)))))
 
+(defstruct node parent children)
+
+(deftest diff-of-values-with-back-references
+  (let ((root (make-node)))
+    (setf (node-children root)
+          (list (make-node :parent root) (make-node :parent root)))
+    (ok (search "#1=" (format-value-diff root nil))
+        "a reference back to the parent does not print the parent again")))
+
 (deftest diff-recorded-on-failed-comparisons
   (let ((left "a") (right "b"))
     (ok (search "left:  \"a\"" (failed-diff (equal left right)))))

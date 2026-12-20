@@ -127,7 +127,8 @@ starts counted from 1."
     (nreverse hunks)))
 
 (defun format-value-diff (left right)
-  (let ((*print-length* (or *print-length* *diff-print-length*))
+  (let ((*print-circle* t)
+        (*print-length* (or *print-length* *diff-print-length*))
         (*print-level* (or *print-level* *diff-print-level*)))
     (with-output-to-string (out)
       (if (and (stringp left) (stringp right)
