@@ -132,4 +132,4 @@
           (check-bail-run (namestring source) '("--bail" "1") 0 events 2 0 nil))))))
   (ok (search "| `--bail N` |"
               (uiop:read-file-string
-               (asdf:system-relative-pathname "rove" "README.markdown")))))
+               (asdf:system-relative-pathname "rove" "docs/cli.md")))))
