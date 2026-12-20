@@ -8,20 +8,35 @@
   (:use-reexport #:rove/reporter)
   (:import-from #:rove/core/run #:compile-wild-card)
   (:import-from #:rove/core/suite
+                #:call-with-suite
                 #:call-with-run-bail
                 #:call-with-run-seed
                 #:run-system-tests)
+  (:import-from #:rove/core/suite/system
+                #:system-around
+                #:system-setup
+                #:system-teardown
+                #:suite-hook-system
+                #:call-with-system-hooks
+                #:map-system-groups)
   (:import-from #:rove/core/suite/package
+                #:find-test-suite
+                #:call-with-suite-hooks
+                #:call-with-suite-test-hooks
+                #:*collect-test-suites*
                 #:*target-test-filter*
                 #:*test-filter*
+                #:*mark-match-found-p*
                 #:*shard*
                 #:*shard-count*
                 #:check-shard)
+  (:import-from #:rove/core/test #:*running-deftest*)
   (:import-from #:rove/core/marks
                 #:*mark-expr*
                 #:normalize-mark-expr)
   (:import-from #:rove/core/stats
                 #:*stats*
+                #:deftest-withheld-p
                 #:stats-results
                 #:summarize
                 #:plan)
@@ -47,6 +62,9 @@
            #:run-test
            #:run-tests
            #:run-suite
+           #:system-around
+           #:system-setup
+           #:system-teardown
            #:with-local-envs
            #:*default-reporter*
            #:*default-env*
@@ -63,13 +81,15 @@
       :auto)
   "Reporter for RUN. :AUTO selects the reporter from the environment at run time.")
 
+(defun agent-environment-p ()
+  (and (not (equal (uiop:getenv "ROVE_AGENT") "0"))
+       (or (equal (uiop:getenv "CLAUDECODE") "1")
+           (uiop:getenvp "CODEX_THREAD_ID")
+           (equal (uiop:getenv "AGENT") "1"))))
+
 (defun resolve-default-reporter ()
   (cond ((not (eq *default-reporter* :auto)) *default-reporter*)
-        ((and (not (equal (uiop:getenv "ROVE_AGENT") "0"))
-              (or (equal (uiop:getenv "CLAUDECODE") "1")
-                  (uiop:getenvp "CODEX_THREAD_ID")
-                  (equal (uiop:getenv "AGENT") "1")))
-         :quiet)
+        ((agent-environment-p) :quiet)
         (t :spec)))
 
 (defmacro with-local-envs (env &body body)
@@ -107,32 +127,70 @@ JUnit XML, whatever STYLE prints."))
 
 (defmethod run-test (test-name &key (style :spec))
   (let ((test (ensure-test test-name)))
-    (when (or *target-test-filter*
+    (when (or *collect-test-suites*
+              *target-test-filter*
               (and *test-filter* (not (funcall *test-filter* test-name))))
       (return-from run-test (values t nil)))
-    (with-reporter style
-      (begin-snapshot-run *stats*)
-      (let ((result (testing nil
-                      (let ((*test-filter* nil))
-                        (funcall test)))))
-        (finish-snapshots *stats*)
-        (when (some #'snapshot-failure-p (stats-results *stats*))
-          (summarize *stats*))
-        (values (passedp *stats*)
-                result)))))
+    (let ((suite (unless *running-deftest* (find-test-suite test-name))))
+      (with-reporter style
+        (begin-snapshot-run *stats*)
+        (flet ((run-body ()
+                 (testing nil
+                   (let ((*test-filter* nil))
+                     (funcall test)))))
+          (let ((result (if (and suite (not (deftest-withheld-p)))
+                            (call-with-system-hooks
+                             (suite-hook-system suite)
+                             (lambda ()
+                               (call-with-suite-hooks
+                                suite
+                                (lambda () (call-with-suite-test-hooks suite #'run-body)))))
+                            (run-body))))
+            (finish-snapshots *stats*)
+            (when (some #'snapshot-failure-p (stats-results *stats*))
+              (summarize *stats*))
+            (values (passedp *stats*) result)))))))
+
+(defun run-test-group (tests)
+  (loop while tests
+     for suite = (caar tests)
+     do (cond
+          ((null suite)
+           (let ((*test-filter* nil))
+             (funcall (cdr (pop tests)))))
+          ((deftest-withheld-p)
+           (return))
+          (t
+           (call-with-suite-hooks
+            suite
+            (lambda ()
+              (loop while (and tests (eq suite (caar tests)) (not (deftest-withheld-p)))
+                    do (call-with-suite-test-hooks suite (cdr (pop tests))))))))))
 
 (defmethod run-tests (test-names &key (style :spec))
+  (when *collect-test-suites*
+    (return-from run-tests (values t nil)))
   (let* ((filter *test-filter*)
+         (nested *running-deftest*)
          (tests (loop for name in test-names
                       for test = (ensure-test name)
                       when (and (null *target-test-filter*)
                                 (or (null filter) (funcall filter name)))
-                      collect test)))
+                      collect (cons (unless nested (find-test-suite name)) test))))
     (with-reporter style
-      (run-test-functions tests))))
+      (call-with-suite
+       (lambda ()
+         (map-system-groups
+          (lambda (system group)
+            (cond ((null system) (run-test-group group))
+                  ((not (deftest-withheld-p))
+                   (call-with-system-hooks system (lambda () (run-test-group group))))))
+          tests (lambda (entry) (suite-hook-system (car entry)))))))))
 
 (defgeneric run-suite (suite &key style)
   (:method (suite &key (style :spec))
+    (when *collect-test-suites*
+      (return-from run-suite (run-suite-tests suite)))
     (with-reporter style
       (begin-snapshot-run *stats*)
       (run-suite-tests suite))))
@@ -148,10 +206,15 @@ JUnit XML, whatever STYLE prints."))
   (check-type junit-file (or null string pathname))
   (check-shard shard shards)
   (let* ((selecting (or rerun list))
-         (marks (and marks (normalize-mark-expr marks)))
-         (*mark-expr* (unless selecting marks))
+         (mark-expr (and marks (normalize-mark-expr marks)))
+         (*mark-expr* (unless selecting mark-expr))
+         (*mark-match-found-p* nil)
          (*shard* (unless selecting shard))
          (*shard-count* (unless selecting shards)))
+    (when *collect-test-suites*
+      (with-local-envs env
+        (mapc #'run-system (uiop:ensure-list target)))
+      (return-from run (values t nil)))
     (multiple-value-bind (passed results info)
         (rove/core/run::call-with-failed-file
          failed-file list
@@ -177,7 +240,11 @@ JUnit XML, whatever STYLE prints."))
                              (write-junit-file junit-file results))
                            (values passed results))))))))))
             :rerun rerun :list-tests list :durations durations
-            :marks (when selecting marks) :shard shard :shards (when selecting shards))))
+            :marks (when selecting mark-expr) :shard shard :shards (when selecting shards))))
+      (when (or (and *mark-expr* (not *mark-match-found-p*))
+                (getf info :no-mark-match-p))
+        (warn "No tests match :marks ~S." marks))
+      (remf info :no-mark-match-p)
       (remf info :filtered-p)
       (remf info :allow-empty-p)
       (if info

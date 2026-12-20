@@ -78,14 +78,15 @@
                 "(uiop:symbol-call :rove :run system)"))))
 
 #+(and sbcl unix)
-(defun readme-cli-command ()
-  (let* ((lines (uiop:read-file-lines (asdf:system-relative-pathname "rove" "README.markdown")))
+(defun documented-cli-command ()
+  (let* ((lines (uiop:read-file-lines (asdf:system-relative-pathname "rove" "docs/cli.md")))
          (section (member "### Running from SBCL" lines :test #'equal))
          (block (rest (member "```sh" section :test #'equal)))
          (end (member "```" block :test #'equal)))
     (unless (and end (not (eq block end)))
       (error "Missing shell command under Running from SBCL."))
-    (format nil "~{~A~^~%~}" (ldiff block end))))
+    (string-right-trim '(#\Space #\Tab #\Return #\Newline)
+                       (format nil "~{~A~^~%~}" (ldiff block end)))))
 
 #+(and sbcl unix)
 (defun loaded-source-registry ()
@@ -101,7 +102,7 @@
 #+(and sbcl unix)
 (defun capture-cold-cli (cache target &key missing-cli)
   (let* ((registry (unless missing-cli (loaded-source-registry)))
-         (command (readme-cli-command))
+         (command (documented-cli-command))
          (target-start (1+ (position #\Space command :from-end t))))
     (uiop:run-program
      (list "env" "CLAUDECODE=1" "ROVE_AGENT="
@@ -111,31 +112,43 @@
                    `(:source-registry ,@registry :ignore-inherited-configuration))
            "sh" "-c"
            (format nil "~A\"$1\"" (subseq command 0 target-start))
-           "readme-cli" (namestring target))
+           "documented-cli" (namestring target))
      :output :string :error-output :string :ignore-error-status t)))
+
+(defvar *lisp-target-events* nil)
 
 (deftest cli-entry
   (multiple-value-bind (status output errors) (capture-cli)
     (ok (= 2 status))
     (ok (equal "" output))
     (ok (= 1 (count #\Newline errors))))
-  (testing "A Lisp file runs the tests in both packages it defines"
-    (call-with-cli-fixture
-     (lambda (name package source definition)
-       (declare (ignore name definition))
-       (call-with-cli-fixture
-        (lambda (other-name other-package other-source other-definition)
-          (declare (ignore other-name other-source other-definition))
-          (write-fixture-source source package "(deftest passes (ok t))")
-          (with-open-file (stream source :direction :output :if-exists :append)
-            (format stream "~%(defpackage ~S (:use #:cl #:rove))~%(in-package ~S)~%(deftest fails (ok nil))~%"
-                    other-package other-package))
-          (multiple-value-bind (status output errors) (capture-cli (namestring source))
-            (ok (= 1 status))
-            (ok (equal "" errors))
-            (ok (search "TOTAL 2 tests: 1 passed, 1 failed" output))
-            (read-cli-log output)))))))
-  (dolist (fixture '(("later load error" "(ok nil)~%(error ~S)")
+  (dolist (passes '(t nil))
+    (testing "A Lisp file runs the tests in both packages it defines"
+      (call-with-cli-fixture
+       (lambda (name package source definition)
+         (declare (ignore name definition))
+         (call-with-cli-fixture
+          (lambda (other-name other-package other-source other-definition)
+            (declare (ignore other-name other-source other-definition))
+            (let ((*lisp-target-events* nil))
+              (write-fixture-source
+               source package
+               "(deftest one (push :one rove/tests/cli-entry::*lisp-target-events*) (ok t))")
+              (with-open-file (stream source :direction :output :if-exists :append)
+                (format stream "~%(defpackage ~S (:use #:cl #:rove))~%(in-package ~S)~%~
+                                (deftest two (push :two rove/tests/cli-entry::*lisp-target-events*) (ok ~S))~%"
+                        other-package other-package passes))
+              (multiple-value-bind (status output errors) (capture-cli (namestring source))
+                (ok (= (if passes 0 1) status))
+                (ok (equal "" errors))
+                (ok (equal '(:two :one) *lisp-target-events*))
+                (ok (search (if passes
+                                "TOTAL 2 tests: 2 passed, 0 failed"
+                                "TOTAL 2 tests: 1 passed, 1 failed")
+                            output))
+                (read-cli-log output)))))))))
+  (dolist (fixture '(("fixture cannot be loaded" "(error ~S)" nil)
+                     ("later load error" "(ok nil)~%(error ~S)")
                      ("cleanup error" "(deftest fails (ok nil))~%(defhook always :after (error ~S))")
                      ("cleanup error after a load failure"
                       "(ok nil)~%(deftest passes (ok t))~%(defhook always :after (error ~S))"
@@ -147,8 +160,9 @@
            (declare (ignore name definition))
            (write-fixture-source source package (format nil body reason))
            (multiple-value-bind (status output errors) (capture-cli (namestring source))
-             (ok (= 1 status))
-             (ok (search total (or (cli-total output) "")))
+             (ok (= (if total 1 2) status))
+             (when total
+               (ok (search total (or (cli-total output) ""))))
              (ok (and (uiop:string-prefix-p "ERROR " errors)
                       (= 1 (count #\Newline errors))
                       (search reason errors)))

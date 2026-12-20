@@ -5,6 +5,7 @@
   (:import-from #:rove/core/stats)
   (:import-from #:rove/core/suite)
   (:import-from #:rove/core/suite/file)
+  (:import-from #:rove/core/snapshot)
   (:import-from #:rove/core/suite/package)
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet))
@@ -58,12 +59,6 @@
         (dolist (name (sort (loop for name being the hash-key of names collect name) #'string<))
           (write-line name stream))))))
 
-(defun matches-selection-p (name marks shard shards)
-  (and (or (null marks)
-             (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))
-         (or (null shards)
-             (rove/core/suite/package::test-in-shard-p name shard shards))))
-
 (defun ordered-durations (durations limit label-key)
   (let* ((entries (loop for entry being the hash-value of durations collect entry))
          (entries (sort entries #'string< :key (lambda (entry) (funcall label-key (cdr entry))))))
@@ -78,18 +73,26 @@
          (listed (when list-tests (make-hash-table :test 'equal)))
          (timings (when (and (not list-tests) durations (plusp durations))
                     (make-hash-table :test 'eq)))
+         (mark-match-found-p nil)
          (filtered-p nil)
          (outer-filter rove/core/suite/package::*test-filter*)
          (outer-hook rove/core/stats::*deftest-finished-hook*)
          (rove/core/suite/package::*test-filter*
            (cond ((or names listed marks shards)
                   (lambda (name &optional suite)
-                    (cond ((not (and (rerun-selected-p name names)
-                                     (matches-selection-p name marks shard shards)))
-                           (setf filtered-p t) nil)
-                          ((and outer-filter (not (funcall outer-filter name suite))) nil)
-                          (listed (setf (gethash (funcall label name suite) listed) t) nil)
-                          (t t))))
+                    (let ((matches-marks-p
+                            (or (null marks)
+                                (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))))
+                      (when matches-marks-p
+                        (setf mark-match-found-p t))
+                      (cond ((not (and (rerun-selected-p name names)
+                                       matches-marks-p
+                                       (or (null shards)
+                                           (rove/core/suite/package::test-in-shard-p name shard shards))))
+                             (setf filtered-p t) nil)
+                            ((and outer-filter (not (funcall outer-filter name suite))) nil)
+                            (listed (setf (gethash (funcall label name suite) listed) t) nil)
+                            (t t)))))
                  (t outer-filter)))
          (rove/core/stats::*deftest-finished-hook*
            (cond (timings
@@ -105,6 +108,7 @@
       (let ((unknown (unknown-rerun-name names)))
         (values first second
                 (append (when unknown (list :unknown-rerun-name unknown))
+                        (when (and marks (not mark-match-found-p)) (list :no-mark-match-p t))
                         (when filtered-p (list :filtered-p t))
                         (when (or list-tests empty-rerun-p) (list :allow-empty-p t))
                         (when listed
@@ -190,9 +194,22 @@
       (funcall test-op (asdf:component-name system)))))
 
 (define-condition no-target-tests (error)
-  ((target :initarg :target :reader missing-test-target))
+  ((target :initarg :target :reader missing-test-target)
+   (cause :initarg :cause :initform nil :reader missing-test-target-cause)
+   (definition :initarg :definition :initform nil :reader missing-test-target-definition)
+   (package-name :initarg :package-name :initform nil :reader missing-test-target-package-name))
   (:report (lambda (condition stream)
-             (format stream "No tests found for ~S." (missing-test-target condition)))))
+             (let ((target (missing-test-target condition))
+                   (cause (missing-test-target-cause condition))
+                   (definition (missing-test-target-definition condition))
+                   (package-name (missing-test-target-package-name condition)))
+               (cond (cause
+                      (format stream "Cannot resolve test target ~S: ~A" target cause))
+                     (definition
+                      (format stream "No tests found for ~S. Tried system ~S and package ~S after loading ~S."
+                              target package-name package-name (namestring definition)))
+                     (t
+                      (format stream "No tests found for ~S." target)))))))
 
 (defun load-system-definition (path)
   (let ((path (or (uiop:file-exists-p (merge-pathnames path (uiop:getcwd)))
@@ -200,19 +217,25 @@
     (let ((name (pathname-name path)))
       (rove/core/stats:call-with-report-phase rove/core/stats:*stats* :load name path
                                               (lambda () (asdf:load-asd path)))
-      name)))
+      (values name path))))
+
+(defun single-system-definition ()
+  (let ((definitions (directory (merge-pathnames "*.asd" (uiop:getcwd)))))
+    (when (and definitions (null (cdr definitions)))
+      (first definitions))))
 
 (defun fallback-test-system (system-option)
-  (cond (system-option
-         (rove/core/suite::find-test-system
-          (if (uiop:string-suffix-p system-option ".asd")
-              (load-system-definition system-option)
-              system-option)))
+  (cond ((and system-option (uiop:string-suffix-p system-option ".asd"))
+         (multiple-value-bind (name definition) (load-system-definition system-option)
+           (values (rove/core/suite::find-test-system name) definition)))
+        (system-option
+         (rove/core/suite::find-test-system system-option))
         (t
-         (let ((definitions (directory (merge-pathnames "*.asd" (uiop:getcwd)))))
-           (when (and definitions (null (cdr definitions)))
-             (rove/core/suite::find-test-system
-              (concatenate 'string (load-system-definition (first definitions)) "/tests") nil))))))
+         (let ((definition (single-system-definition)))
+           (when definition
+             (multiple-value-bind (name path) (load-system-definition definition)
+               (values (rove/core/suite::find-test-system (concatenate 'string name "/tests") nil)
+                       path)))))))
 
 (defun test-package-system (package-name wildcard-start)
   (loop for end = (position #\/ package-name :end wildcard-start :from-end t)
@@ -220,7 +243,7 @@
         while end
         thereis (rove/core/suite::find-test-system (subseq package-name 0 end) nil)))
 
-(defun run-matching-tests (target package-name test-name run-system run-suite)
+(defun run-matching-tests (target package-name test-name run-system run-suite &optional definition)
   (let* ((package-pattern (string-downcase package-name))
          (package-matches-p (if test-name
                                (compile-wild-card package-pattern :whole-string t)
@@ -242,29 +265,115 @@
         (when suite
           (funcall run-suite suite))))
     (unless matched-p
-      (error 'no-target-tests :target target))))
+      (error 'no-target-tests :target target :package-name package-name :definition definition))))
 
-(defun run-by-name (target system-option run-system run-suite)
+(defun run-by-name (target system-option run-system run-suite &optional (test-op #'test-system))
   (let* ((separator (search "::" target))
          (package-name (subseq target 0 separator))
          (test-name (when separator (string-downcase (subseq target (+ separator 2)))))
          (wildcard-start (and separator (position #\* package-name)))
          (exact-system (unless wildcard-start
-                         (rove/core/suite::find-test-system package-name nil))))
-    (cond ((and exact-system (null separator))
-           (run-named-system exact-system run-system))
-          (t
-           (let* ((direct-system (or exact-system (test-package-system package-name wildcard-start)))
-                  (system (or direct-system (fallback-test-system system-option))))
-             (unless system
-               (error 'no-target-tests :target target))
-             (run-matching-tests
-              target package-name test-name
-              (lambda ()
-                (if direct-system
-                    (funcall run-system system)
-                    (run-named-system system run-system
-                                      (lambda (name)
-                                        (rove/core/suite/file::call-with-fresh-asdf-cache
-                                         (lambda () (test-system name)))))))
-              run-suite))))))
+                         (rove/core/suite::find-test-system package-name nil)))
+         (direct-system (or exact-system (test-package-system package-name wildcard-start))))
+    (multiple-value-bind (system definition)
+        (if direct-system
+            direct-system
+            (fallback-test-system system-option))
+      (let ((named-system (and (null separator)
+                               (or exact-system
+                                   (and definition
+                                        (rove/core/suite::find-test-system package-name nil))))))
+        (cond (named-system
+               (run-named-system named-system run-system test-op))
+              (system
+               (run-matching-tests
+                target package-name test-name
+                (lambda ()
+                  (if direct-system
+                      (funcall run-system system)
+                      (run-named-system system run-system
+                                        (lambda (name)
+                                          (rove/core/suite/file::call-with-fresh-asdf-cache
+                                           (lambda () (funcall test-op name)))))))
+                run-suite definition))
+              (t
+               (error 'no-target-tests :target target :package-name package-name
+                                       :definition definition)))))))
+
+(defun ordered-target-suites (groups)
+  (let ((seen (make-hash-table :test 'eq))
+        (systems (sort (loop for system being the hash-key of groups when system collect system)
+                       #'string< :key #'asdf:component-name)))
+    (loop for system in (append systems (list nil))
+          for selected = (gethash system groups)
+          for suites = (if system
+                           (rove/core/suite::test-system-suites system)
+                           (sort selected #'string< :key #'rove/core/suite/package:suite-name))
+          for ordered = (loop for suite in suites
+                              when (and (member suite selected) (not (gethash suite seen)))
+                                collect suite and do (setf (gethash suite seen) t))
+          when ordered collect (cons system ordered))))
+
+(defun resolve-targets (targets system-option)
+  (let ((loaded (make-hash-table :test 'eq))
+        (delegated (make-hash-table :test 'equal))
+        (groups (make-hash-table :test 'eq))
+        (selected-tests (make-hash-table :test 'eq))
+        (matched-p nil)
+        (compile-outputs (when rove/core/snapshot:*update-snapshots*
+                           (make-hash-table :test 'equal))))
+    (labels ((collect-suite (system suite)
+               (dolist (name (rove/core/suite/package:suite-tests suite))
+                 (when (or (null rove/core/suite/package::*target-test-filter*)
+                           (funcall rove/core/suite/package::*target-test-filter* name suite))
+                   (setf matched-p t)
+                   (pushnew suite (gethash system groups))
+                   (pushnew name (gethash suite selected-tests)))))
+             (collect-suites (system suite)
+               (cond (system
+                      (unless (gethash system loaded)
+                        (rove/core/suite::load-system-tests system)
+                        (setf (gethash system loaded) t))
+                      (let ((suites (rove/core/suite::test-system-suites
+                                     system (not (null rove/core/suite/package::*target-test-filter*)))))
+                        (dolist (suite suites)
+                          (when suite (collect-suite system suite)))
+                        (unless (some (lambda (suite)
+                                        (and suite (rove/core/suite/package:suite-tests suite)))
+                                      suites)
+                          (warn 'rove/core/suite::no-tests-found
+                                :system-name (asdf:component-name system)))))
+                     (t (collect-suite nil suite))))
+             (collect-test-op (name)
+               (multiple-value-bind (visits cached-p) (gethash name delegated)
+                 (cond (cached-p
+                        (dolist (visit visits)
+                          (apply #'collect-suites visit)))
+                       (t
+                        (let ((rove/core/suite/package::*collect-test-suites*
+                                (lambda (system suite)
+                                  (push (list system suite) visits)
+                                  (collect-suites system suite))))
+                          (test-system name))
+                        (setf (gethash name delegated) (nreverse visits)))))))
+      (let ((rove/core/suite/package::*collect-test-suites* #'collect-suites)
+            (rove/core/suite/file::*snapshot-compile-outputs* compile-outputs))
+        (dolist (target targets)
+          (setf matched-p nil)
+          (handler-case
+              (run-by-name target system-option #'rove/core/suite:run-system
+                           #'rove/core/suite:run-suite-tests #'collect-test-op)
+            (no-target-tests (condition) (error condition))
+            (error (condition) (error 'no-target-tests :target target :cause condition)))
+          (unless matched-p
+            (error 'no-target-tests :target target)))))
+    (let ((ordered (ordered-target-suites groups)))
+      (lambda ()
+        (let ((rove/core/suite/file::*snapshot-compile-outputs* compile-outputs)
+              (rove/core/suite/package::*target-test-filter*
+                (lambda (name suite) (member name (gethash suite selected-tests)))))
+          (rove/core/suite::call-with-suite
+           (lambda ()
+             (rove/core/suite::run-system-targets
+              (loop for (system . suites) in (rove/core/suite:shuffle-for-run ordered)
+                    collect (rove/core/suite::loaded-system-target system suites))))))))))

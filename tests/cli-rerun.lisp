@@ -117,9 +117,9 @@
            (ok (= 0 (rerun-cli target "--rerun" file)))
            (ok (equal '(:passes :fails) *events*))))))))
 
-(deftest readme-shows-run-and-rerun
-  (let* ((readme (asdf:system-relative-pathname "rove" "README.markdown"))
-         (lines (uiop:read-file-lines readme))
+(deftest cli-docs-show-run-and-rerun
+  (let* ((cli-doc (asdf:system-relative-pathname "rove" "docs/cli.md"))
+         (lines (uiop:read-file-lines cli-doc))
          (run (position "  --eval '(rove/cli:main)' --end-toplevel-options my-app/tests --failed-file failed-tests.txt"
                         lines :test #'equal))
          (rerun (position "  --eval '(rove/cli:main)' --end-toplevel-options my-app/tests --rerun failed-tests.txt"
@@ -148,8 +148,11 @@
      (write-fixture-source
       source package
       "(deftest updated (ok (matches \"actual\" \"stale\")))
-       (deftest now-unexpected
-         (failing \"expected to fail\" (ok (matches \"actual\" \"stale\"))))")
+       (deftest expected-mismatch
+         (failing \"expected to fail\" (ok (matches \"actual\" \"stale\"))))
+       (deftest conflicting-snapshots
+         (dolist (value '(\"one\" \"two\"))
+           (ok (matches value \"stale\"))))")
      (uiop:with-temporary-file (:pathname fasl :type "fasl")
        (compile-file source :output-file fasl)
        (uiop:with-temporary-file (:pathname driver :type "lisp")
@@ -160,8 +163,8 @@
              (multiple-value-bind (status output errors)
                  (rerun-cli (namestring driver) "--failed-file" (namestring path))
                (ok (= 1 status) errors)
-               (ok (search "TOTAL 2 tests: 1 passed, 1 failed" output))
-               (ok (equal (list (format nil "~A::now-unexpected" name))
+               (ok (search "TOTAL 3 tests: 2 passed, 1 failed" output))
+               (ok (equal (list (format nil "~A::conflicting-snapshots" name))
                           (uiop:read-file-lines path)))))))))))
 
 (deftest failed-file-ignores-nested-runs

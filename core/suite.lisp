@@ -12,6 +12,8 @@
                 #:suite-name
                 #:suite-tests
                 #:run-suite-tests
+                #:selected-suite-tests
+                #:run-selected-suite-tests
                 #:package-suite
                 #:all-suites
                 #:find-suite
@@ -19,10 +21,15 @@
                 #:make-shuffle-state
                 #:shuffle-state-seed
                 #:shuffle-for-run
+                #:*collect-test-suites*
                 #:*target-test-filter*
                 #:*test-filter*
                 #:*before-test-hooks*
                 #:*after-test-hooks*)
+  (:import-from #:rove/core/suite/system
+                #:suite-hook-system
+                #:call-with-system-hooks
+                #:map-system-groups)
   (:import-from #:rove/core/snapshot
                 #:require-snapshot-update-support
                 #:finish-snapshots)
@@ -53,8 +60,6 @@
 
 (defvar *rove-standard-output* nil)
 (defvar *rove-error-output* nil)
-
-(defvar *warn-on-empty-system* nil)
 
 (defvar *verbose-system-load* nil)
 
@@ -104,44 +109,179 @@
     (when *update-snapshots*
       (load-system-for-snapshot-update system))))
 
+(defun load-system-tests (system)
+  (call-with-system-load-output
+   *stats*
+   (lambda ()
+     (call-with-report-phase *stats* :load (asdf:component-name system) nil
+                             (lambda () (load-test-system system))))))
+
+(defun test-system-suites (system &optional strict-prefix-p)
+  (typecase system
+    (asdf:package-inferred-system
+     (mapcar #'package-suite (inferred-system-packages system strict-prefix-p)))
+    (otherwise (system-suites system))))
+
+(defun call-with-loaded-system-suites (system suites warn-on-empty function)
+  (call-with-system-tests
+   *stats*
+   (lambda ()
+     (let ((system-name (asdf:component-name system))
+           (test-count 0))
+       (system-tests-begin *stats* system)
+       (with-context (context :name system-name :kind :system)
+         (when warn-on-empty
+           (setf test-count (loop for suite in suites when suite sum (length (suite-tests suite)))))
+         (funcall function))
+       (when (and warn-on-empty (zerop test-count))
+         (warn 'no-tests-found :system-name system-name))
+       (system-tests-finish *stats* system)))))
+
+(defstruct system-target
+  designator system suites pending loaded-p shuffled-p suite-seeds seed-end)
+
+(defun loaded-system-target (system suites)
+  (make-system-target :system system :suites suites :pending suites :loaded-p t))
+
+(defun load-system-target (target)
+  (unless (system-target-loaded-p target)
+    (let* ((designator (system-target-designator target))
+           (system (etypecase designator
+                     (asdf:system designator)
+                     ((or string symbol) (find-test-system designator)))))
+      (when *started-systems*
+        (setf (gethash (asdf:component-name system) *started-systems*) t))
+      (load-system-tests system)
+      (let ((suites (test-system-suites system (not (null *target-test-filter*)))))
+        (setf (system-target-system target) system
+              (system-target-suites target) suites
+              (system-target-pending target) suites
+              (system-target-loaded-p target) t)))))
+
+(defun target-suites-in-run-order (target suites)
+  (unless (system-target-shuffled-p target)
+    (setf (system-target-suites target) (shuffle-for-run (system-target-suites target))
+          (system-target-shuffled-p target) t))
+  (remove-if-not (lambda (suite) (member suite suites)) (system-target-suites target)))
+
+(defun target-can-share-hooks-p (target name)
+  (or (system-target-loaded-p target)
+      (let* ((designator (system-target-designator target))
+             (target-name (asdf:coerce-name designator)))
+        (or (string= name target-name)
+            (uiop:string-prefix-p (concatenate 'string name "/") target-name)
+            (uiop:string-prefix-p (concatenate 'string target-name "/") name)))))
+
+(defun gather-target-suites (targets name)
+  (loop for target in targets
+        when (target-can-share-hooks-p target name)
+          do (load-system-target target)
+          and append
+          (let ((matching (remove-if-not
+                           (lambda (suite)
+                             (equal name (suite-hook-system suite (system-target-system target))))
+                           (system-target-pending target))))
+            (when matching
+              (setf (system-target-pending target)
+                    (remove-if (lambda (suite) (member suite matching))
+                               (system-target-pending target)))
+              (list (cons target matching))))))
+
+(defun target-suite-selection (suite)
+  (let ((*package* (rove/core/suite/package:suite-package suite)))
+    (selected-suite-tests suite)))
+
+(defun reserve-suite-seeds (target suites)
+  (setf (system-target-suite-seeds target)
+        (loop for suite in suites
+              when suite
+                collect (cons suite (rove/core/suite/package::copy-shuffle-state *shuffle-state*))
+                and do (shuffle-for-run (target-suite-selection suite)))))
+
+(defun reserve-interleaved-seeds (target later batches)
+  (when (and *shuffle-state* batches)
+    (let ((last-target (caar (last batches)))
+          (*shuffle-state* (rove/core/suite/package::copy-shuffle-state
+                            (or (system-target-seed-end target) *shuffle-state*))))
+      (loop for next in later
+            do (unless (system-target-suite-seeds next)
+                 (load-system-target next)
+                 (reserve-suite-seeds next (target-suites-in-run-order next (system-target-suites next))))
+            until (eq next last-target))
+      (setf (system-target-seed-end target) *shuffle-state*))))
+
+(defun run-target-suite (target suite &optional (tests nil selected-p))
+  (let ((*shuffle-state* (or (cdr (assoc suite (system-target-suite-seeds target)))
+                             *shuffle-state*)))
+    (if selected-p
+        (run-selected-suite-tests suite tests)
+        (run-suite-tests suite :system-hooks nil))))
+
+(defun run-suite-group (name suites target later)
+  (unless name
+    (return-from run-suite-group
+      (dolist (suite suites)
+        (run-target-suite target suite))))
+  (let ((remaining suites)
+        (prepared nil))
+    (loop while remaining
+          for suite = (pop remaining)
+          for tests = (target-suite-selection suite)
+          do (push (cons suite tests) prepared)
+          when tests do (return))
+    (let* ((run-hooks-p (and (cdar prepared) (not (deftest-withheld-p))))
+           (batches (when run-hooks-p (gather-target-suites later name))))
+      (reserve-interleaved-seeds target later batches)
+      (flet ((run-suites ()
+               (dolist (entry (nreverse prepared))
+                 (run-target-suite target (car entry) (cdr entry)))
+               (dolist (suite remaining)
+                 (run-target-suite target suite))
+               (dolist (batch batches)
+                 (let ((target (car batch)))
+                   (dolist (suite (target-suites-in-run-order target (cdr batch)))
+                     (run-target-suite target suite))))))
+        (if run-hooks-p
+            (call-with-system-hooks name #'run-suites)
+            (run-suites))))))
+
+(defun run-package-suites (suites &optional system (target (loaded-system-target system suites)) later)
+  (flet ((hook-system (suite) (suite-hook-system suite system)))
+    (when (and *shuffle-state* (not (system-target-suite-seeds target))
+               (some #'hook-system suites))
+      (let ((*shuffle-state* (rove/core/suite/package::copy-shuffle-state *shuffle-state*)))
+        (reserve-suite-seeds target suites)
+        (setf (system-target-seed-end target) *shuffle-state*)))
+    (map-system-groups (lambda (name group) (run-suite-group name group target later))
+                       suites #'hook-system #'target-suite-selection))
+  (when (system-target-seed-end target)
+    (setf (rove/core/suite/package::shuffle-state-word *shuffle-state*)
+          (rove/core/suite/package::shuffle-state-word (system-target-seed-end target)))))
+
+(defun run-system-targets (targets &optional warn-on-empty)
+  (loop for (target . later) on targets
+        do (load-system-target target)
+           (let ((system (system-target-system target))
+                 (suites (system-target-pending target)))
+             (when (or suites (null (system-target-suites target)))
+               (flet ((run-suites ()
+                        (run-package-suites (target-suites-in-run-order target suites)
+                                            system target later)))
+                 (if system
+                     (call-with-loaded-system-suites system (system-target-suites target)
+                                                     warn-on-empty #'run-suites)
+                     (run-suites)))))))
+
 (defgeneric run-system (system)
   (:method ((system symbol))
     (run-system (find-test-system system)))
   (:method ((system string))
     (run-system (find-test-system system)))
   (:method ((system asdf:system))
-    (when *started-systems*
-      (setf (gethash (asdf:component-name system) *started-systems*) t))
-    (let ((warn-on-empty *warn-on-empty-system*)
-          (*warn-on-empty-system* nil)
-          (system-name (asdf:component-name system))
-          (test-count 0))
-      (call-with-system-load-output
-       *stats*
-       (lambda ()
-         (call-with-report-phase *stats* :load system-name nil
-                                 (lambda () (load-test-system system)))))
-
-      (call-with-system-tests
-       *stats*
-       (lambda ()
-         (system-tests-begin *stats* system)
-         (flet ((run-and-count-suite (suite)
-                  (when (and warn-on-empty suite)
-                    (incf test-count (length (suite-tests suite))))
-                  (run-suite-tests suite)))
-           (with-context (context :name system-name :kind :system)
-             (typecase system
-               (asdf:package-inferred-system
-                (let ((packages (inferred-system-packages system (not (null *target-test-filter*)))))
-                  (dolist (package (shuffle-for-run packages))
-                    (run-and-count-suite (package-suite package)))))
-               (otherwise
-                (dolist (suite (shuffle-for-run (system-suites system)))
-                  (run-and-count-suite suite))))))
-         (when (and warn-on-empty (zerop test-count))
-           (warn 'no-tests-found :system-name system-name))
-         (system-tests-finish *stats* system))))))
+    (when *collect-test-suites*
+      (funcall *collect-test-suites* system nil)
+      (return-from run-system (values t nil)))
+    (run-system-targets (list (make-system-target :designator system)))))
 
 (defun call-with-suite (function)
   (require-snapshot-update-support (lisp-implementation-type))
@@ -198,9 +338,10 @@
                                (list system-designators))))
     (call-with-suite
      (lambda ()
-       (dolist (system system-designators)
-         (let ((*warn-on-empty-system* warn-on-empty-p))
-           (run-system system)))))))
+       (run-system-targets
+        (mapcar (lambda (designator) (make-system-target :designator designator))
+                system-designators)
+        warn-on-empty-p)))))
 
 (defun run-test-functions (test-functions)
   (call-with-suite

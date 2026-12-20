@@ -27,6 +27,10 @@
            #:failing
            #:setup
            #:teardown
+           #:suite-around
+           #:each-around
+           #:each-setup
+           #:each-teardown
            #:defhook
            #:*default-test-compilation-time*
            #:*default-test-timeout*))
@@ -43,7 +47,7 @@
   (check-type timeout timeout-seconds)
   (make-instance 'test-definition
                  :name name
-                 :marks (normalize-marks marks)
+                 :marks marks
                  :timeout timeout))
 
 (defun test-timeout (name)
@@ -70,6 +74,8 @@
           nil))
       (funcall thunk)))
 
+(defvar *running-deftest* nil)
+
 (defun call-with-testing-with-options (desc name function &optional timeout definition)
   (when (and definition (deftest-withheld-p))
     (return-from call-with-testing-with-options nil))
@@ -77,22 +83,23 @@
   (unwind-protect
        (with-context (context :name (or name desc) :description desc
                               :definition definition :kind (when definition :deftest))
-         (if *debug-on-error*
-             (call-with-test-timeout timeout function)
-             (block nil
-               (handler-bind ((error
-                                (lambda (e)
-                                  (record *stats*
-                                          (make-instance 'failed-assertion
-                                                         :form t
-                                                         :reason e
-                                                         :stacks #+sbcl (capture-stack)
-                                                                 #-sbcl (dissect:stack)
-                                                         :labels (and *stats*
-                                                                      (stats-context-labels *stats*))
-                                                         :desc "Raise an error while testing."))
-                                  (return nil))))
-                 (call-with-test-timeout timeout function)))))
+         (let ((*running-deftest* (or *running-deftest* (not (null definition)))))
+           (if *debug-on-error*
+               (call-with-test-timeout timeout function)
+               (block nil
+                 (handler-bind ((error
+                                  (lambda (e)
+                                    (record *stats*
+                                            (make-instance 'failed-assertion
+                                                           :form t
+                                                           :reason e
+                                                           :stacks #+sbcl (capture-stack)
+                                                                   #-sbcl (dissect:stack)
+                                                           :labels (and *stats*
+                                                                        (stats-context-labels *stats*))
+                                                           :desc "Raise an error while testing."))
+                                    (return nil))))
+                   (call-with-test-timeout timeout function))))))
     (test-finish *stats* desc)
 
     (when (and *quit-on-failure*
@@ -107,10 +114,12 @@
           name-and-options
           (list name-and-options))
     (check-type compile-at (member :run-time :definition-time))
+    (when (and (consp marks) (eq (first marks) 'quote))
+      (error "DEFTEST :marks must not be quoted."))
     (let ((description (let ((*print-case* :downcase))
                          (princ-to-string name)))
           (definition (gensym "DEFINITION")))
-      `(let ((,definition (make-test-definition ',name ',marks ,timeout)))
+      `(let ((,definition (make-test-definition ',name ',(normalize-marks marks) ,timeout)))
          (set-test ',name
                    (lambda ()
                      (call-with-testing-with-options
@@ -147,6 +156,30 @@
 (defmacro teardown (&body body)
   `(progn
      (setf (suite-teardown (package-suite *package*))
+           (lambda () ,@body))
+     (values)))
+
+(defmacro suite-around ((run) &body body)
+  `(progn
+     (setf (suite-around-function (package-suite *package*))
+           (lambda (,run) ,@body))
+     (values)))
+
+(defmacro each-around ((run) &body body)
+  `(progn
+     (setf (suite-each-around-function (package-suite *package*))
+           (lambda (,run) ,@body))
+     (values)))
+
+(defmacro each-setup (&body body)
+  `(progn
+     (setf (suite-each-setup (package-suite *package*))
+           (lambda () ,@body))
+     (values)))
+
+(defmacro each-teardown (&body body)
+  `(progn
+     (setf (suite-each-teardown (package-suite *package*))
            (lambda () ,@body))
      (values)))
 

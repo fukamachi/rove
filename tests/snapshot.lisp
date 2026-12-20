@@ -293,3 +293,64 @@ last\"))
              (rove:*update-snapshots* t))
          (rove:ng (funcall (find-symbol "OUTSIDE-RUN" package))))
        (rove:ok (equalp before (fixture-bytes file)))))))
+
+#+sbcl
+(rove:deftest snapshots-inside-failing
+  (let ((protected "(defun check-snapshots ()
+  (ok (matches \"actual\" \"\"))
+  (ok (= (identity 2) 1)))
+(deftest expected-failures
+  (failing \"direct\"
+    (ok (matches \"actual\" \"old\"))
+    (ok (= (identity 2) 1)))
+  (failing \"nested\"
+    (testing \"checks\"
+      (ok (matches \"actual\" \"old\"))
+      (ok (= (identity 2) 1))))
+  (failing \"function call\"
+    (loop repeat 2 do (check-snapshots))))"))
+    (call-with-fixture
+     protected
+     (lambda (file package system fasl)
+       (declare (ignore package fasl))
+       (let ((before (fixture-bytes file)))
+         (rove:ok (run-fixture system))
+         (rove:ok (run-fixture system :update t))
+         (rove:ok (equalp before (fixture-bytes file))))))
+    (call-with-fixture
+     (format nil "~A~%(deftest outside (ok (matches \"actual\" \"old\")))" protected)
+     (lambda (file package system fasl)
+       (declare (ignore fasl))
+       (rove:ok (run-fixture system :update t))
+       (rove:ok
+        (equalp (fixture-bytes file)
+                (sb-ext:string-to-octets
+                 (fixture-source
+                  package
+                  (format nil "~A~%(deftest outside (ok (matches \"actual\" \"actual\")))"
+                          protected))
+                 :external-format :utf-8)))))))
+
+#+sbcl
+(rove:deftest snapshots-shared-with-failing
+  (let ((helper "(defun check-snapshots ()
+  (ok (matches \"actual\" \"old\"))
+  (ok (= (identity 2) 1)))")
+        (expected "(deftest expected-failures (failing \"shared\" (check-snapshots)))")
+        (ordinary "(deftest ordinary-check (check-snapshots))")
+        (outside "(deftest outside (ok (matches \"actual\" \"old\")))")
+        (updated "(deftest outside (ok (matches \"actual\" \"actual\")))"))
+    (dolist (tests (list (list expected ordinary) (list ordinary expected)))
+      (let ((shared (format nil "~A~%~{~A~%~}" helper tests)))
+        (call-with-fixture
+         (concatenate 'string shared outside)
+         (lambda (file package system fasl)
+           (declare (ignore fasl))
+           (rove:ng (run-fixture system))
+           (rove:ng (run-fixture system :update t))
+           (rove:ok
+            (equalp (fixture-bytes file)
+                    (sb-ext:string-to-octets
+                     (fixture-source package (concatenate 'string shared updated))
+                     :external-format :utf-8)))
+           (rove:ng (run-fixture system))))))))
