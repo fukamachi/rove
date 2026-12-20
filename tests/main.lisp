@@ -72,6 +72,7 @@
   (assert (rove:run :rove/tests/summary))
   (assert (rove:run :rove/tests/summary-deftest-names))
   (assert (rove:run :rove/tests/quiet-reporter))
+  (assert (rove:run :rove/tests/print-case))
   (assert (rove:run :rove/tests/quiet-line-start))
   (assert (rove:run :rove/tests/cli-entry))
   (assert (rove:run :rove/tests/cli-help))
