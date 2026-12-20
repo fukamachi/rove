@@ -35,6 +35,7 @@
                "rove/tests/cli-entry"
                "rove/tests/cli-help"
                "rove/tests/cli-json"
+               "rove/tests/cli-junit"
                "rove/tests/cli-select"
                "rove/tests/cli-target"
                "rove/tests/cli-target-lisp"

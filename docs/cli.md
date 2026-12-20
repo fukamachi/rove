@@ -89,6 +89,14 @@ The `spec` and `dot` reporters show progress and load output on the terminal.
 Use `-r jsonl` for JSON Lines on standard output. Use `--disable-colors` to turn
 off colors.
 
+Use `-r junit` or `--reporter junit` to print one JUnit XML document on
+standard output, even with several targets. Use `--junit-file PATH` with any
+reporter to also write the XML to a file. Rove resolves relative paths from
+the current directory and creates missing directories.
+Exit code `2` leaves `PATH` untouched.
+The CLI's JUnit document omits text from `diag`.
+With `-r junit`, `--durations` writes its timing lines to standard error.
+
 ## Exit status
 
 The CLI returns one exit code per invocation.
@@ -97,7 +105,7 @@ The CLI returns one exit code per invocation.
 - `1` means a test or assertion failed.
 - `2` means an error stopped the invocation before Rove reported any failure.
   Examples include invalid arguments, a load error, a setup or hook error, or
-  an empty test suite.
+  an empty test suite. The CLI also returns `2` if it cannot write the JUnit file.
 
 If an error stops the invocation after Rove reports a failure, an
 `ERROR <reason>` line follows the quiet `TOTAL` line and the exit code is `1`.
@@ -120,6 +128,7 @@ interrupted run.
 | `--seed N` | Shuffle using seed N, a non-negative integer. Implies `--randomize`. |
 | `--durations N` | Show up to `N` deftests with their elapsed seconds, slowest first. Each deftest appears once per CLI invocation, using its longest elapsed time if it ran more than once. Use `0` for no duration lines. Quiet output uses `DURATION package::name SECONDSs` lines before `TOTAL`. Spec and dot append those lines after their normal output. |
 | `--failed-file PATH` | Write each failed deftest's name once, one per line. A passing run leaves an empty file. |
+| `--junit-file PATH` | Write a JUnit XML report to PATH. |
 | `--rerun PATH` | Run the deftests named in the file with their usual suite setup, teardown and hooks. An empty file selects no deftests. A missing file or unknown name exits with code `2`. |
 
 Selection options combine. When running tests, a selection that leaves no
@@ -150,6 +159,7 @@ Rove reruns a `testing` block as part of its enclosing deftest.
 
 `--list` lists the selected deftests as lowercase `package::name` lines. Rove
 loads the targets to discover tests and skips suite hooks and test bodies.
+`--list` skips writing the JUnit report.
 
 A package or deftest target that matches no deftests exits with code `2`.
 When the target matches deftests and other options filter all of them out,
