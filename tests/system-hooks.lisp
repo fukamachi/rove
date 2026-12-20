@@ -484,7 +484,7 @@
                 (remove :setup (reverse *events*) :key #'first))))
        (values (loop for seed in '("7" "8" "19" "23")
                      collect (order "--seed" seed))
-               (mapcar #'first (order "--seed" "8" "--marks" "selected")))))))
+               (mapcar #'first (order "--seed" "8" "--marks" ":selected")))))))
 
 (deftest seeded-subsystem-group-keeps-deftest-order
   (multiple-value-bind (baselines filtered-baseline) (seeded-subsystem-orders nil)

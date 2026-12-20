@@ -47,7 +47,7 @@
   (check-type timeout timeout-seconds)
   (make-instance 'test-definition
                  :name name
-                 :marks (normalize-marks marks)
+                 :marks marks
                  :timeout timeout))
 
 (defun test-timeout (name)
@@ -114,10 +114,12 @@
           name-and-options
           (list name-and-options))
     (check-type compile-at (member :run-time :definition-time))
+    (when (and (consp marks) (eq (first marks) 'quote))
+      (error "DEFTEST :marks must not be quoted."))
     (let ((description (let ((*print-case* :downcase))
                          (princ-to-string name)))
           (definition (gensym "DEFINITION")))
-      `(let ((,definition (make-test-definition ',name ',marks ,timeout)))
+      `(let ((,definition (make-test-definition ',name ',(normalize-marks marks) ,timeout)))
          (set-test ',name
                    (lambda ()
                      (call-with-testing-with-options

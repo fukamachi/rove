@@ -26,6 +26,7 @@
                 #:*collect-test-suites*
                 #:*target-test-filter*
                 #:*test-filter*
+                #:*mark-match-found-p*
                 #:*shard*
                 #:*shard-count*
                 #:check-shard)
@@ -199,15 +200,16 @@ randomized run, the third value includes :SEED set to the seed used."))
   (check-type durations (or null (integer 0)))
   (check-type list boolean)
   (check-shard shard shards)
-  (when *collect-test-suites*
-    (with-local-envs env
-      (mapc #'run-system (uiop:ensure-list target)))
-    (return-from run (values t nil)))
   (let* ((selecting (or rerun list))
-         (marks (and marks (normalize-mark-expr marks)))
-         (*mark-expr* (unless selecting marks))
+         (mark-expr (and marks (normalize-mark-expr marks)))
+         (*mark-expr* (unless selecting mark-expr))
+         (*mark-match-found-p* nil)
          (*shard* (unless selecting shard))
          (*shard-count* (unless selecting shards)))
+    (when *collect-test-suites*
+      (with-local-envs env
+        (mapc #'run-system (uiop:ensure-list target)))
+      (return-from run (values t nil)))
     (multiple-value-bind (passed results info)
         (rove/core/run::call-with-failed-file
          failed-file list
@@ -231,7 +233,11 @@ randomized run, the third value includes :SEED set to the seed used."))
                            (emit-annotations output results)
                            (values passed results))))))))))
             :rerun rerun :list-tests list :durations durations
-            :marks (when selecting marks) :shard shard :shards (when selecting shards))))
+            :marks (when selecting mark-expr) :shard shard :shards (when selecting shards))))
+      (when (or (and *mark-expr* (not *mark-match-found-p*))
+                (getf info :no-mark-match-p))
+        (warn "No tests match :marks ~S." marks))
+      (remf info :no-mark-match-p)
       (remf info :filtered-p)
       (remf info :allow-empty-p)
       (if info
