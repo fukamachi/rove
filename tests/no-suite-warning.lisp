@@ -18,7 +18,7 @@
 (defun call-with-fixtures (function)
   (uiop:with-temporary-file (:pathname marker :prefix "rove-no-suite-")
     (let* ((root (merge-pathnames (format nil "~A/" (pathname-name marker))
-                                 (uiop:pathname-directory-pathname marker)))
+                                 (truename (uiop:pathname-directory-pathname marker))))
            (module (merge-pathnames "classic/" root))
            (output (merge-pathnames "compiled/" root))
            (classic "rove-warning-module")

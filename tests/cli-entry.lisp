@@ -37,7 +37,8 @@
 
 (defun call-with-cli-fixture (function)
   (uiop:with-temporary-file (:pathname marker :prefix "rove-cli-test-")
-    (let* ((name (string-downcase (pathname-name marker)))
+    (let* ((marker (truename marker))
+           (name (string-downcase (pathname-name marker)))
            (package (string-upcase name))
            (source (make-pathname :name name :type "lisp" :defaults marker))
            (definition (make-pathname :name name :type "asd" :defaults marker))
