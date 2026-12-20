@@ -62,5 +62,6 @@
                "rove/tests/snapshot"
                "rove/tests/update-snapshots-in-test-op"
                "rove/tests/literal-expectations"
+               "rove/tests/junit-outside"
                "rove/tests/report")
   :perform (test-op (o c) (symbol-call :rove/tests/main :run-all-tests)))

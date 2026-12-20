@@ -199,6 +199,9 @@ selected tests, including their setup and teardown.
 
 `:junit-file` writes a JUnit XML report in addition to the output of `:style`.
 Each package is a `<testsuite>` and each `deftest` is a `<testcase>`.
+Failed assertions outside a `deftest` share one additional `<testcase>` per
+suite or system. Failed assertions recorded outside any suite or system share
+a `<testcase>` with the classname `rove`.
 
 `:style :junit` prints the XML on standard output, with `diag` messages in
 `<system-out>`. Output that the tests write themselves gets mixed into it, so
