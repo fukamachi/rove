@@ -93,18 +93,40 @@
             name))))
 
 (defun collect-testcases (objects classname)
-  "Return (classname . test) pairs, one per DEFTEST. Systems and suites are
-descended into and supply the classname; nested TESTING blocks stay inside
-their DEFTEST."
-  (loop for object in objects
-        when (typep object 'test)
-          append (case (test-kind object)
-                   ((:system :suite)
-                    (collect-testcases (children object) (test-name object)))
-                   (:deftest
-                    (list (cons (test-classname object classname) object)))
-                   (t
-                    (list (cons classname object))))))
+  (let ((testcases nil)
+        (failures-by-owner (make-hash-table :test 'equal)))
+    (labels ((add-failure (assertion classname kind)
+               (let* ((hook-system (assertion-hook-system assertion))
+                      (owner (or hook-system classname))
+                      (key (cons (if hook-system :system kind) owner))
+                      (entry (or (gethash key failures-by-owner)
+                                 (setf (gethash key failures-by-owner)
+                                       (first (push (list owner) testcases))))))
+                 (push assertion (cdr entry))))
+             (walk (objects classname kind)
+               (dolist (object objects)
+                 (typecase object
+                   (test
+                    (case (test-kind object)
+                      ((:system :suite)
+                       (walk (children object) (test-name object) (test-kind object)))
+                      (:deftest
+                       (push (cons (test-classname object classname) object) testcases))
+                      (otherwise
+                       (push (cons classname object) testcases))))
+                   (assertion
+                    (when (typep object 'failed)
+                      (add-failure object classname kind)))))))
+      (walk objects classname nil))
+    (maphash (lambda (key entry)
+               (setf (cdr entry)
+                     (make-instance 'failed-test
+                                    :name (format nil "Assertions outside a deftest~@[ (~(~A~))~]"
+                                                  (car key))
+                                    :description nil
+                                    :results (nreverse (cdr entry)))))
+             failures-by-owner)
+    (nreverse testcases)))
 
 (defun group-by-classname (testcases)
   (let ((groups '()))
@@ -179,9 +201,9 @@ their DEFTEST."
   (count status tests :key #'testcase-status))
 
 (defun write-junit-report (stream results &key (name "rove") output)
-  "Write RESULTS, the second value of RUN, as JUnit XML: one <testsuite> per
-package, one <testcase> per DEFTEST. OUTPUT, if given, is a function of a
-test that returns text for its <system-out> or NIL."
+  "Write RESULTS, the second value of RUN, as JUnit XML.
+OUTPUT, if given, is a function of a test that returns text for its
+<system-out> or NIL."
   (let* ((testcases (collect-testcases (reverse results) name))
          (groups (group-by-classname testcases))
          (tests (mapcar #'cdr testcases)))

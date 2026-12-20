@@ -21,6 +21,7 @@
            #:assertion-labels
            #:assertion-description
            #:assertion-source-location
+           #:assertion-hook-system
            #:assertion-diff
            #:dump-details
 
@@ -88,6 +89,8 @@
    (source-location :initarg :source-location
                     :initform nil
                     :reader assertion-source-location)
+   (hook-system :initform nil
+                :accessor assertion-hook-system)
    (diff :initarg :diff
          :initform nil
          :reader assertion-diff)))

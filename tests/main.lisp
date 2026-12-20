@@ -94,5 +94,6 @@
   (assert (rove:run :rove/tests/installer-fixes))
   (assert (rove:run :rove/tests/snapshot))
   (assert (rove:run :rove/tests/report))
+  (assert (rove:run :rove/tests/junit-outside))
   #+sbcl
   (assert (rove:run :rove/tests/update-snapshots-in-test-op)))

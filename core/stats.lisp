@@ -20,6 +20,7 @@
            #:context-test-count
            #:record
            #:call-with-report-phase
+           #:*system-hook-context*
            #:plan
            #:test-begin
            #:test-finish
@@ -40,6 +41,7 @@
 (in-package #:rove/core/stats)
 
 (defvar *stats* nil)
+(defvar *system-hook-context* nil)
 
 (defclass stats ()
   ((passed :initform (make-array 0 :adjustable t :fill-pointer 0)
@@ -164,6 +166,9 @@
     (declare (ignore object))))
 
 (defmethod record :before ((stats stats) (assertion assertion))
+  (when (and *system-hook-context*
+             (eq (car *system-hook-context*) (stats-context stats)))
+    (setf (assertion-hook-system assertion) (cdr *system-hook-context*)))
   (when (and (null (assertion-captures assertion))
              (assertion-args assertion)
              (capture-assertion-p (class-of assertion) (stats-context stats)))

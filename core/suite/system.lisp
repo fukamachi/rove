@@ -13,6 +13,8 @@
                 #:call-with-teardown)
   (:import-from #:rove/core/stats
                 #:*stats*
+                #:*system-hook-context*
+                #:stats-context
                 #:call-with-report-phase)
   (:export #:system-around
            #:system-setup
@@ -83,17 +85,19 @@
 (defun call-with-system-hooks (name function)
   (let ((hooks (gethash name *system-hooks*)))
     (if hooks
-        (call-with-around-hook
-         :system name :system-around (system-hooks-around hooks)
-         (lambda ()
-           (call-with-teardown
-            (lambda ()
-              (when (system-hooks-setup hooks)
-                (call-with-report-phase *stats* :setup name nil (system-hooks-setup hooks)))
-              (funcall function))
-            (lambda ()
-              (when (system-hooks-teardown hooks)
-                (call-with-report-phase *stats* :teardown name nil (system-hooks-teardown hooks)))))))
+        (let ((*system-hook-context* (cons (stats-context *stats*) name)))
+          (call-with-around-hook
+           :system name :system-around (system-hooks-around hooks)
+           (lambda ()
+             (call-with-teardown
+              (lambda ()
+                (when (system-hooks-setup hooks)
+                  (call-with-report-phase *stats* :setup name nil (system-hooks-setup hooks)))
+                (let ((*system-hook-context* nil))
+                  (funcall function)))
+              (lambda ()
+                (when (system-hooks-teardown hooks)
+                  (call-with-report-phase *stats* :teardown name nil (system-hooks-teardown hooks))))))))
         (funcall function))))
 
 (defun map-system-groups (function items system-key &optional selected-p)
