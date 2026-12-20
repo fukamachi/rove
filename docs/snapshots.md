@@ -41,3 +41,7 @@ that compares a value with one literal. Recompile the file to use the new litera
 
 Snapshot rewriting needs source locations from SBCL’s `compile-file`. When Rove cannot
 rewrite a literal, the assertion stays failed and the file does not change.
+
+- Comments and line breaks inside a rewritten literal are lost.
+- Printed values can differ between Lisp implementations.
+- Rewriting reads the source with the standard readtable, so it can fail on a form that uses custom reader syntax.

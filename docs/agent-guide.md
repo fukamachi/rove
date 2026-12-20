@@ -79,6 +79,8 @@ Name each package after its file (`tests/users.lisp` is `my-app/tests/users`).
 - `--update-snapshots` also rewrites a failing `equal`, `=`, `string=` or similar comparison
   that has a literal on one side, except inside `failing`, so a real bug can become the
   expected value. Run it on one deftest and read `git diff`.
+- Pass the comparison itself to `ok`, as in `(ok (= (user-count) 1))`. A failure then shows the values.
+- For many cases of the same shape, loop over a table of inputs and expected values in one `deftest`, and name each case with `testing`.
 
 ## Setup and teardown
 
