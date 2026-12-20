@@ -88,8 +88,8 @@ Use `deftest` to define a named test.
   (ok (query)))
 ```
 
-`:marks` stores a keyword or a list of keywords on a test. Use `run :marks`
-to select tests by a keyword or by an `(and …)`, `(or …)`, or `(not …)` expression.
+In `deftest`, write `:marks :slow` for one mark or `:marks (:slow :db)` for
+several. Use unquoted keywords.
 
 `:timeout` records a failed assertion when the test body exceeds the limit in
 seconds. Set the global default with `*default-test-timeout*`. A default of
@@ -152,6 +152,12 @@ Use `run` to select tests and choose a reporter.
 ```
 
 See [Reporters](cli.md#reporters) for reporter selection and quiet output.
+
+`run :marks` accepts a keyword or an expression that combines keywords with
+`and`, `or`, and `not`. A whole expression of `nil` or `t` selects every test.
+If the expression matches no test in the target, `run` warns and shows the
+expression, including with `:list` and `:rerun`. Rove checks for matches across
+the target before it applies the rerun and shard filters.
 
 `:shard` and `:shards` split the selected tests into groups called shards for
 CI jobs. Rove hashes each test name to assign its shard, so the split is stable

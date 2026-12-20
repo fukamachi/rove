@@ -1,5 +1,9 @@
 (defpackage #:rove/tests/marks
   (:use #:cl #:rove)
+  (:import-from #:rove/tests/cli-entry
+                #:call-with-cli-fixture
+                #:write-fixture-definition
+                #:write-fixture-source)
   (:import-from #:rove/core/marks
                 #:test-marks
                 #:normalize-mark-expr
@@ -46,7 +50,7 @@
   (ok (eval-mark-expr '(not :slow) '(:fast)))
   (ok (eval-mark-expr '(or :slow :fast) '(:fast)))
   (ng (eval-mark-expr '(and :slow :fast) '(:slow)))
-  (ok (eval-mark-expr '(:and "slow" db) '(:slow :db)))
+  (ok (eval-mark-expr '(:and :slow :db) '(:slow :db)))
   (let ((*mark-expr* :slow))
     (ok (test-selected-by-marks-p 'marked-slow))
     (ng (test-selected-by-marks-p 'marked-fast)))
@@ -56,7 +60,7 @@
 
 (deftest mark-expr-validation
   (ok (eq t (normalize-mark-expr nil)))
-  (ok (equal '(and :slow (not :db)) (normalize-mark-expr '(:and slow (not "db")))))
+  (ok (equal '(and :slow (not :db)) (normalize-mark-expr '(:and :slow (not :db)))))
   (dolist (expr '((not) (not :a :b) (and) (or) (xor :a) 42 (:a :b) (and nil)))
     (ok (signals (normalize-mark-expr expr) 'error) (format nil "~S is rejected" expr)))
   (ok (signals (run :rove/tests/marks :marks '(not)) 'error)))
@@ -169,3 +173,66 @@
       (ok (= 0 (run-fixture :fast)))
       (ok (= rove/tests/marks/fixture::*setup-count*
              rove/tests/marks/fixture::*teardown-count*)))))
+
+(deftest mark-declaration-validation
+  (dolist (marks '('(:slow) ':slow))
+    (ok (signals (macroexpand-1 `(deftest (bad-mark :marks ,marks))) 'error)
+        (format nil "~S is rejected at macroexpansion" marks)))
+  (dolist (marks '((:slow) :slow))
+    (ok (nth-value 1 (macroexpand-1 `(deftest (good-mark :marks ,marks))))
+        (format nil "~S is accepted at macroexpansion" marks)))
+  (dolist (marks '("slow" (:slow db)))
+    (ok (signals (macroexpand-1 `(deftest (bad-mark :marks ,marks))) 'error)
+        (format nil "~S is rejected at macroexpansion" marks))))
+
+(defvar *mark-test-runs* 0)
+
+(deftest run-mark-selection
+  (call-with-cli-fixture
+   (lambda (name package source definition)
+     (write-fixture-source source package "(deftest (slow-test :marks :slow)
+  (incf rove/tests/marks::*mark-test-runs*) (ok t))
+(deftest unmarked-test
+  (incf rove/tests/marks::*mark-test-runs*) (ok t))")
+     (write-fixture-definition definition name)
+     (asdf:load-asd definition)
+     (dolist (expr '("slow" slow (or :slow "db") (and :slow t)))
+       (ok (signals (run name :style :none :marks expr) 'error)
+           (format nil "~S is rejected by RUN" expr)))
+     (flet ((run-with-warnings (expected-count &rest options)
+              (let ((warnings nil)
+                    (*mark-test-runs* 0))
+                (handler-bind ((warning (lambda (condition)
+                                          (push (princ-to-string condition) warnings)
+                                          (muffle-warning condition))))
+                  (ok (apply #'run name :style :none options)))
+                (ok (= expected-count *mark-test-runs*))
+                warnings)))
+       (let ((expr '(or :missing :typo)))
+         (flet ((check-miss (&rest options)
+                  (let ((warnings (apply #'run-with-warnings 0 :marks expr options)))
+                    (ok (= 1 (length warnings)))
+                    (ok (some (lambda (message)
+                                (search (prin1-to-string expr) message :test #'char-equal))
+                              warnings)))))
+           (check-miss)
+           (check-miss :list t)
+           (ng (run-with-warnings 0 :marks :slow :list t))
+           (uiop:with-temporary-file (:stream stream :pathname path)
+             (format stream "~A::slow-test~%" name)
+             :close-stream
+             (check-miss :rerun path)
+             (ng (run-with-warnings 1 :marks :slow :rerun path)))
+           (uiop:with-temporary-file (:stream stream :pathname path)
+             (format stream "~A::unmarked-test~%" name)
+             :close-stream
+             (ng (run-with-warnings 0 :marks :slow :rerun path)))
+           (check-miss)))
+       (ng (run-with-warnings 1 :marks '(and :slow (not :db))))
+       (ng (run-with-warnings 1 :marks '(not :slow)))
+       (ng (run-with-warnings 2 :marks nil))
+       (ng (run-with-warnings 2 :marks t))
+       (ng (run-with-warnings 2))
+       (let ((shard (test-shard (find-symbol "SLOW-TEST" package) 2)))
+         (ng (run-with-warnings 1 :marks :slow :shard shard :shards 2))
+         (ng (run-with-warnings 0 :marks :slow :shard (- 1 shard) :shards 2)))))))

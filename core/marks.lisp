@@ -19,11 +19,9 @@
    A keyword, or (AND …) / (OR …) / (NOT …) of the same.")
 
 (defun normalize-mark (mark)
-  (cond
-    ((keywordp mark) mark)
-    ((and mark (symbolp mark)) (intern (symbol-name mark) :keyword))
-    ((stringp mark) (intern (string-upcase mark) :keyword))
-    (t (error "Invalid test mark: ~S" mark))))
+  (unless (keywordp mark)
+    (error "Invalid test mark ~S. Expected a keyword." mark))
+  mark)
 
 (defun test-marks (name)
   (check-type name symbol)
@@ -44,7 +42,7 @@
         (setf (get name 'rove-marks) marks))))
 
 (defun normalize-mark-expr (expr)
-  "Validate EXPR and return it with marks as keywords and operators as AND / OR / NOT.
+  "Validate keyword marks in EXPR and normalize operators to AND / OR / NOT.
    NIL and T both mean \"select every test\"."
   (labels ((walk (expr)
              (cond

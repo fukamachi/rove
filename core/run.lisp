@@ -59,12 +59,6 @@
         (dolist (name (sort (loop for name being the hash-key of names collect name) #'string<))
           (write-line name stream))))))
 
-(defun matches-selection-p (name marks shard shards)
-  (and (or (null marks)
-             (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))
-         (or (null shards)
-             (rove/core/suite/package::test-in-shard-p name shard shards))))
-
 (defun ordered-durations (durations limit label-key)
   (let* ((entries (loop for entry being the hash-value of durations collect entry))
          (entries (sort entries #'string< :key (lambda (entry) (funcall label-key (cdr entry))))))
@@ -79,18 +73,26 @@
          (listed (when list-tests (make-hash-table :test 'equal)))
          (timings (when (and (not list-tests) durations (plusp durations))
                     (make-hash-table :test 'eq)))
+         (mark-match-found-p nil)
          (filtered-p nil)
          (outer-filter rove/core/suite/package::*test-filter*)
          (outer-hook rove/core/stats::*deftest-finished-hook*)
          (rove/core/suite/package::*test-filter*
            (cond ((or names listed marks shards)
                   (lambda (name &optional suite)
-                    (cond ((not (and (rerun-selected-p name names)
-                                     (matches-selection-p name marks shard shards)))
-                           (setf filtered-p t) nil)
-                          ((and outer-filter (not (funcall outer-filter name suite))) nil)
-                          (listed (setf (gethash (funcall label name suite) listed) t) nil)
-                          (t t))))
+                    (let ((matches-marks-p
+                            (or (null marks)
+                                (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))))
+                      (when matches-marks-p
+                        (setf mark-match-found-p t))
+                      (cond ((not (and (rerun-selected-p name names)
+                                       matches-marks-p
+                                       (or (null shards)
+                                           (rove/core/suite/package::test-in-shard-p name shard shards))))
+                             (setf filtered-p t) nil)
+                            ((and outer-filter (not (funcall outer-filter name suite))) nil)
+                            (listed (setf (gethash (funcall label name suite) listed) t) nil)
+                            (t t)))))
                  (t outer-filter)))
          (rove/core/stats::*deftest-finished-hook*
            (cond (timings
@@ -106,6 +108,7 @@
       (let ((unknown (unknown-rerun-name names)))
         (values first second
                 (append (when unknown (list :unknown-rerun-name unknown))
+                        (when (and marks (not mark-match-found-p)) (list :no-mark-match-p t))
                         (when filtered-p (list :filtered-p t))
                         (when (or list-tests empty-rerun-p) (list :allow-empty-p t))
                         (when listed

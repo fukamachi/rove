@@ -31,6 +31,7 @@
   (:export #:all-suites
            #:*shard*
            #:*shard-count*
+           #:*mark-match-found-p*
            #:find-suite
            #:system-suites
            #:load-test-file-packages
@@ -96,6 +97,7 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 
 (defvar *shard* nil)
 (defvar *shard-count* nil)
+(defvar *mark-match-found-p* nil)
 
 (defstruct (shuffle-state (:constructor make-shuffle-state (seed &aux (word seed))))
   seed
@@ -263,7 +265,9 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (when *target-test-filter*
       (setf tests (remove-if-not (lambda (name) (funcall *target-test-filter* name suite)) tests)))
     (when *mark-expr*
-      (setf tests (remove-if-not #'test-selected-by-marks-p tests)))
+      (setf tests (remove-if-not #'test-selected-by-marks-p tests))
+      (when tests
+        (setf *mark-match-found-p* t)))
     (when *shard-count*
       (check-shard *shard* *shard-count*)
       (setf tests (remove-if-not (lambda (test)

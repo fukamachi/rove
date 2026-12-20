@@ -157,6 +157,8 @@
        (dolist (arguments '(("--marks") ("--marks" "") ("--marks" "(not)")
                             ("--marks" "#.(push :fast rove/tests/cli-select::*visited*)")
                             ("--marks" ":fast extra")
+                            ("--marks" "fast") ("--marks" "\"fast\"")
+                            ("--marks" "(or :fast \"slow\")")
                             ("--shard" "1") ("--shard" "0/2/3") ("--shard" "0 /1") ("--shard" "1/1")
                             ("--timeout" "0") ("--timeout" "x") ("--timeout" "1 2")
                             ("--durations" "-1") ("--durations" "1x")))
