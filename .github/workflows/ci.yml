@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install SBCL on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sbcl
+
+      - name: Install SBCL on macOS
+        if: runner.os == 'macOS'
+        run: brew install sbcl
+
+      - name: Print SBCL architecture and version
+        run: |
+          sbcl --noinform --no-userinit --non-interactive \
+            --eval '(format t "~&~A ~A~%" (machine-type) (lisp-implementation-version))'
+
+      - name: Install Quicklisp
+        run: |
+          curl -fsSL https://beta.quicklisp.org/quicklisp.lisp -o "$RUNNER_TEMP/quicklisp.lisp"
+          sbcl --noinform --no-userinit --non-interactive \
+            --load "$RUNNER_TEMP/quicklisp.lisp" \
+            --eval '(quicklisp-quickstart:install)'
+
+      - name: Run Rove tests
+        run: |
+          sbcl --noinform --no-userinit --non-interactive \
+            --load "$HOME/quicklisp/setup.lisp" \
+            --eval '(pushnew (truename "./") asdf:*central-registry* :test (function equal))' \
+            --eval '(assert (equal (truename (asdf:system-source-directory "rove")) (truename "./")))' \
+            --eval '(ql:quickload "rove/tests")' \
+            --eval '(asdf:test-system "rove")'
