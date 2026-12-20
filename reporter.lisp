@@ -135,15 +135,13 @@
     (if class-name
         (make-instance class-name :stream stream)
         (let* ((package-name
-                 (format nil "~A/~A"
-                         '#:rove/reporter
-                         style))
+                 (string-upcase (format nil "~A/~A" '#:rove/reporter style)))
                (package (find-package package-name)))
           (unless package
             (rove/core/suite::load-system (string-downcase package-name) :silent t :prompt nil)
             (setf package (find-package package-name)))
           (make-instance
-           (intern (format nil "~A-~A" style '#:reporter) package)
+           (intern (string-upcase (format nil "~A-~A" style '#:reporter)) package)
            :stream stream)))))
 
 (defgeneric print-message (reporter desc)

@@ -135,9 +135,13 @@ See [Test hooks](hooks.md#package-hooks) for setup and cleanup.
 
 ## Running tests
 
-### run (package &key style env marks shard shards)
+### run (system &key style env marks shard shards)
 
-Use `run` to select tests and choose a reporter.
+`rove:run` takes an ASDF system designator. A package name works only if
+ASDF can resolve it as a system name, as it can for a package-inferred
+system. If the names differ, pass the ASDF system name to `rove:run`.
+To run tests in a package directly, pass a package designator (a
+package object, symbol, or string) to `rove:run-suite`.
 
 ```common-lisp
 (run :myapp/tests)                              ; Uses the configured or detected reporter.
