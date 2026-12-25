@@ -7,6 +7,7 @@
   (:import-from #:rove/core/result
                 #:test-kind
                 #:test-plan)
+  (:import-from #:rove/utils/reporter #:safe-print-to-string)
   (:export #:junit-reporter
            #:write-junit-report
            #:write-junit-file))
@@ -163,7 +164,7 @@
       (when (typep assertion 'failed)
         (format out "~A~%" (assertion-description assertion))
         (when (assertion-reason assertion)
-          (format out "~A~%" (assertion-reason assertion)))
+          (format out "~A~%" (safe-print-to-string (assertion-reason assertion))))
         (when (assertion-diff assertion)
           (format out "~A~%" (assertion-diff assertion)))))
     (dolist (message (plan-messages test))

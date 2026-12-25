@@ -10,8 +10,14 @@
   #-sbcl
   (:import-from #:dissect #:present-object)
   (:export #:format-failure-tests
-           #:package-qualified-name))
+           #:package-qualified-name
+           #:safe-print-to-string))
 (in-package #:rove/utils/reporter)
+
+(defun safe-print-to-string (object &optional readable)
+  (handler-case
+      (if readable (prin1-to-string object) (princ-to-string object))
+    (error () "<could not be printed>")))
 
 (defun package-qualified-name (name)
   (let ((package (symbol-package name)))
@@ -123,7 +129,7 @@
                               (color-text :red
                                           (format nil "~A: ~A"
                                                   (type-of (assertion-reason f))
-                                                  (assertion-reason f)))
+                                                  (safe-print-to-string (assertion-reason f))))
                               stream)
                              (fresh-line stream))
                            (with-indent (stream +2)

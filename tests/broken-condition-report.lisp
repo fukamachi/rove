@@ -1,0 +1,70 @@
+(defpackage #:rove/tests/broken-condition-report
+  (:use #:cl #:rove)
+  (:import-from #:rove/tests/cli-entry
+                #:call-with-cli-fixture #:write-fixture-source
+                #:write-fixture-definition #:capture-cli)
+  (:import-from #:rove/tests/github-annotations
+                #:capture-annotation-run #:annotation-lines))
+(in-package #:rove/tests/broken-condition-report)
+
+(defun capture-standalone-cli (&rest arguments)
+  (rove/core/suite/file::call-with-fresh-asdf-cache
+   (lambda () (apply #'capture-cli arguments))))
+
+(defun check-failures (output marker)
+  (dolist (name '("direct-error" "wrong-condition" "later-failure"))
+    (ok (search name output :test #'char-equal)))
+  (let ((first (search marker output)))
+    (ok first)
+    (ok (and first (search marker output :start2 (+ first (length marker))))))
+  (ok (search "ordinary failure" output))
+  (ok (not (search "broken report error" output))))
+
+(deftest broken-condition-report
+  (call-with-cli-fixture
+   (lambda (name package source definition)
+     (write-fixture-source
+      source package
+      "(define-condition broken (error) ()
+         (:report (lambda (condition stream)
+                    (declare (ignore condition stream))
+                    (error \"broken report error\"))))
+       (deftest direct-error (error 'broken))
+       (deftest wrong-condition (ok (signals (error 'broken) 'simple-error)))
+       (deftest later-failure (error \"ordinary failure\"))")
+     (write-fixture-definition definition name)
+     (asdf:load-asd definition)
+     (with-local-envs '(("GITHUB_ACTIONS" . ""))
+       (dolist (style '("spec" "dot" "junit"))
+         (multiple-value-bind (status output errors)
+             (capture-standalone-cli "-r" style name)
+           (ok (= 1 status))
+           (ok (string= "" errors))
+           (check-failures output (if (string= style "junit")
+                                     "&lt;could not be printed&gt;"
+                                     "<could not be printed>"))))
+       (uiop:with-temporary-file (:pathname path)
+         (multiple-value-bind (status output errors)
+             (capture-standalone-cli "-r" "spec" "--junit-file" (namestring path) name)
+           (ok (= 1 status))
+           (ok (string= "" errors))
+           (check-failures output "<could not be printed>")
+           (check-failures (uiop:read-file-string path) "&lt;could not be printed&gt;")))
+       (multiple-value-bind (passed output errors)
+           (capture-annotation-run name :spec)
+         (ok (null passed))
+         (ok (string= "" errors))
+         (check-failures output "<could not be printed>")))
+     (with-local-envs '(("GITHUB_ACTIONS" . "true"))
+       (multiple-value-bind (passed output errors)
+           (capture-annotation-run name :spec)
+         (ok (null passed))
+         (check-failures output "<could not be printed>")
+         (let ((lines (annotation-lines errors)))
+           (ok (= 3 (length lines)))
+           (dolist (test '("direct-error" "wrong-condition" "later-failure"))
+             (let ((title (format nil "title=~A%3A%3A~A::" name test)))
+               (ok (= 1 (count-if (lambda (line) (search title line)) lines)))))
+           (ok (= 2 (count-if (lambda (line) (search "<could not be printed>" line)) lines)))
+           (ok (= 1 (count-if (lambda (line) (search "ordinary failure" line)) lines))))
+         (ok (not (search "broken report error" errors))))))))
