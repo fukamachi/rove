@@ -45,6 +45,7 @@
                "rove/tests/cli-rerun"
                "rove/tests/rerun-after-quit"
                "rove/tests/cli-bail"
+               "rove/tests/bail-inner-run"
                "rove/tests/cli-randomize"
                "rove/tests/run-logic-in-core"
                "rove/tests/github-annotations"

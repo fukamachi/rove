@@ -91,6 +91,7 @@
   (assert (rove:run :rove/tests/cli-rerun))
   (assert (rove:run :rove/tests/rerun-after-quit))
   (assert (rove:run :rove/tests/cli-bail))
+  (assert (rove:run :rove/tests/bail-inner-run))
   (assert (rove:run :rove/tests/cli-randomize))
   (assert (rove:run :rove/tests/run-logic-in-core))
   (assert (rove:run :rove/tests/github-annotations))
