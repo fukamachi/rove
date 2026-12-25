@@ -254,7 +254,7 @@
        (ok (find-package (string-upcase (concatenate 'string system "-extra"))))
        (ok (member :foo *events*))
        (ok (member :bar *events*))
-       (ok (not (member :extra *events*))))
+       (ok (member :extra *events*)))
      (multiple-value-bind (status output)
          (invoke-cli (concatenate 'string system "/*::parse-*") "--list")
        (ok (= 0 status))

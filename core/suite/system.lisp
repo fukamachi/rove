@@ -3,6 +3,9 @@
   (:import-from #:rove/core/suite/file
                 #:resolve-file
                 #:system-hook-components
+                #:component-source-files
+                #:aggregate-system-p
+                #:package-inferred-system-component-names
                 #:source-file-packages)
   (:import-from #:rove/core/suite/package
                 #:suite-package
@@ -20,6 +23,7 @@
            #:system-setup
            #:system-teardown
            #:suite-hook-system
+           #:hooks-reachable-p
            #:call-with-system-hooks
            #:map-system-groups))
 (in-package #:rove/core/suite/system)
@@ -61,26 +65,77 @@
 (defmacro system-teardown (system &body body)
   (expand-system-hook system :system-teardown nil body))
 
+(defun subsystem-name-p (parent name)
+  (uiop:string-prefix-p (concatenate 'string parent "/") name))
+
+(defun components-include-package-p (components package)
+  (some (lambda (component)
+          (member package (source-file-packages component)))
+        components))
+
+(defun suite-hook-rank (name system package target listed)
+  "How closely the hooks of the system NAME apply to the tests of PACKAGE when
+TARGET runs them: NIL when they do not. LISTED names the systems an aggregate
+TARGET lists."
+  (let ((target-name (when target (asdf:component-name target))))
+    (flet ((file-system-p (other)
+             (components-include-package-p
+              (component-source-files (asdf:find-system other)) package)))
+      (cond ((equal name target-name) 2)
+            ((not (components-include-package-p (system-hook-components system) package))
+             nil)
+            ((null target)
+             ;; Without a target, listing a file in an aggregate does not count.
+             (and (components-include-package-p
+                   (remove-if-not (lambda (component)
+                                    (let ((owner (asdf:component-name
+                                                  (asdf:component-system component))))
+                                      (or (equal name owner)
+                                          (subsystem-name-p name owner))))
+                                  (system-hook-components system))
+                   package)
+                  0))
+            ((and (typep target 'asdf:package-inferred-system)
+                  (subsystem-name-p target-name name))
+             3)
+            ((member name listed :test #'equal)
+             (if (component-source-files system) 3 1))
+            ((or (subsystem-name-p name target-name)
+                 ;; NAME owns, by its name, a listed file with these tests.
+                 (some (lambda (other)
+                         (and (subsystem-name-p name other)
+                              (file-system-p other)))
+                       listed))
+             0)))))
+
 (defun suite-hook-system (suite &optional target)
   (when (and suite (plusp (hash-table-count *system-hooks*)))
-    (let ((target-name (when target (asdf:component-name target)))
-          (package (suite-package suite)))
+    (let ((package (suite-package suite))
+          (listed (when (and target (aggregate-system-p target))
+                    (package-inferred-system-component-names target))))
       (loop with best = nil
+            with best-rank = -1
             for name being the hash-keys of *system-hooks*
             for system = (asdf:registered-system name)
-            when (and system
-                      (or (null best)
-                          (< (length best) (length name)))
-                      (or (equal name target-name)
-                          (and (or (null target-name)
-                                   (uiop:string-prefix-p (concatenate 'string name "/") target-name)
-                                   (and (typep target 'asdf:package-inferred-system)
-                                        (uiop:string-prefix-p (concatenate 'string target-name "/") name)))
-                               (some (lambda (component)
-                                       (member package (source-file-packages component)))
-                                     (system-hook-components system)))))
-              do (setf best name)
+            for rank = (when system
+                         (suite-hook-rank name system package target listed))
+            when (and rank
+                      (or (< best-rank rank)
+                          (and (= best-rank rank)
+                               (< (length best) (length name)))))
+              do (setf best name
+                       best-rank rank)
             finally (return best)))))
+
+(defun hooks-reachable-p (name target-designator)
+  "True when the files an aggregate target lists can use the hooks of NAME."
+  (let ((target (ignore-errors (asdf:find-system target-designator nil))))
+    (and target
+         (aggregate-system-p target)
+         (some (lambda (listed)
+                 (or (equal name listed)
+                     (subsystem-name-p name listed)))
+               (ignore-errors (package-inferred-system-component-names target))))))
 
 (defun call-with-system-hooks (name function)
   (let ((hooks (gethash name *system-hooks*)))
