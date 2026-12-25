@@ -150,8 +150,9 @@ sbcl --noinform --non-interactive --eval '(require :asdf)' --eval '(asdf:load-sy
 Use both options with the same file to replace the previous list with the
 failures from the rerun.
 
-If the run is incomplete, uses `--list`, or reports a failure outside a
-deftest, the file includes a marker that makes `--rerun` use the full target.
+Before a test run, Rove writes a marker to the file. If the run is incomplete,
+uses `--list`, or reports a failure outside a deftest, the marker makes
+`--rerun` use the full target.
 
 Rove reruns a `testing` block as part of its enclosing deftest.
 

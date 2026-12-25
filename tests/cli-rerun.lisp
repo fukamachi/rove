@@ -191,3 +191,86 @@
             (let ((*fixed* t))
               (ok (= 0 (rerun-cli target "--rerun" file "--failed-file" file)))
               (ok (null (uiop:read-file-lines path)))))))))))
+
+#+(and sbcl unix)
+(defun killed-run (source definition file api-p same-file-p)
+  (multiple-value-bind (output errors status)
+      (uiop:run-program
+       (append
+        (list "env" "ROVE_TEST_KILL=1"
+              "sbcl" "--noinform" "--non-interactive" "--no-userinit"
+              "--eval" "(require :asdf)"
+              "--eval" (format nil "(asdf:initialize-source-registry '~S)"
+                               `(:source-registry
+                                 (:directory ,(asdf:system-source-directory "rove"))
+                                 ,@(rove/tests/cli-entry::loaded-source-registry)
+                                 :ignore-inherited-configuration))
+              "--eval" "(require :sb-posix)"
+              "--eval" "(asdf:load-system :rove/cli)")
+        (cond (api-p
+               (list "--eval" (format nil "(asdf:load-asd ~S)" definition)
+                     "--eval" (format nil "(rove:run ~S :failed-file ~S~@[ :rerun ~S~])"
+                                      (pathname-name definition) file (when same-file-p file))))
+              (t (append (list "--eval" "(rove/cli:main)" "--end-toplevel-options"
+                               (namestring source) "--failed-file" file)
+                         (when same-file-p (list "--rerun" file))))))
+       :output :string :error-output :string :ignore-error-status t)
+    (declare (ignore output))
+    (ok (= 137 status) errors)))
+
+#+(and sbcl unix)
+(deftest interrupted-run-invalidates-failed-file
+  (dolist (api-p '(nil t))
+    (dolist (load-p '(nil t))
+      (dolist (same-file-p '(nil t))
+        (call-with-cli-fixture
+         (lambda (name package source definition)
+           (let ((kill-form "(when (uiop:getenv \"ROVE_TEST_KILL\")
+                              (uiop:symbol-call :sb-posix :kill
+                                                (uiop:symbol-call :sb-posix :getpid) 9))"))
+             (write-fixture-source
+              source package
+              (format nil "~A~%(deftest alpha-test ~A (ok t))~%(deftest beta-test (ok t))"
+                      (if load-p kill-form "") (if load-p "" kill-form))))
+           (write-fixture-definition definition name)
+           (uiop:with-temporary-file (:pathname path)
+             (let ((file (namestring path)) (target (namestring source)))
+               (ok (= 0 (rerun-cli target "--failed-file" file)))
+               (ok (null (uiop:read-file-lines path)))
+               (when same-file-p
+                 (with-open-file (stream path :direction :output :if-exists :supersede)
+                   (format stream "~A::alpha-test~%" name)))
+               (killed-run source definition file api-p same-file-p)
+               (multiple-value-bind (status output) (rerun-cli target "--rerun" file)
+                 (ok (= 0 status))
+                 (ok (search "TOTAL 2 tests: 2 passed, 0 failed" output)))))))))))
+
+(deftest missing-rerun-with-failed-file
+  (call-with-cli-fixture
+   (lambda (name package source definition)
+     (write-fixture-source source package "(deftest passes (ok t))")
+     (write-fixture-definition definition name)
+     (asdf:load-asd definition)
+     (uiop:with-temporary-file (:pathname path)
+       (delete-file path)
+       (let ((file (namestring path)) (target (namestring source)))
+         (ok (= 2 (rerun-cli target "--rerun" file "--failed-file" file)))
+         (ok (= 2 (rerun-cli target "--rerun" file)))
+         (when (probe-file path) (delete-file path))
+         (ok (handler-case (progn (rove:run name :rerun file :failed-file file) nil)
+               (error () t)))
+         (ok (not (probe-file path))))))))
+
+(deftest failed-file-after-list-and-early-write-error
+  (call-with-cli-fixture
+   (lambda (name package source definition)
+     (declare (ignore name definition))
+     (write-fixture-source source package
+                           "(deftest passes (push :body rove/tests/cli-rerun::*events*) (ok t))")
+     (uiop:with-temporary-file (:pathname path)
+       (let ((target (namestring source)) (file (namestring path)) (*events* nil))
+         (ok (= 0 (rerun-cli target "--list" "--failed-file" file)))
+         (ok (equal (list rove/core/run::*rerun-all-line*) (uiop:read-file-lines path)))
+         (ok (null *events*))
+         (ok (= 2 (rerun-cli target "--failed-file" (concatenate 'string file "/failed"))))
+         (ok (null *events*)))))))
