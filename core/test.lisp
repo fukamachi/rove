@@ -122,7 +122,8 @@
   (unwind-protect
        (with-context (context :name (or name desc) :description desc
                               :definition definition :kind (when definition :deftest))
-         (let ((*running-deftest* (or *running-deftest* (not (null definition)))))
+         (let ((*running-deftest* (or *running-deftest* (not (null definition))))
+               (*bail-state* (unless definition *bail-state*)))
            (if *debug-on-error*
                (call-with-test-timeout timeout function)
                (block nil
