@@ -1,6 +1,7 @@
 (defpackage #:rove/tests/quiet-reporter
   (:use #:cl #:rove)
   (:import-from #:bordeaux-threads)
+  (:import-from #:rove/cli)
   (:import-from #:rove/core/stats #:*stats*))
 (in-package #:rove/tests/quiet-reporter)
 
@@ -197,3 +198,53 @@
            (ok (null passed))
            (ok (= 2 (length lines)))
            (ok (and total (eql 0 (search "TOTAL 1 tests: 0 passed, 1 failed, 0 skipped (" total))))))))))
+
+#+(and sbcl unix)
+(deftest quiet-log-mode
+  (require "SB-POSIX")
+  (call-with-fixture
+   "(deftest good
+      (let ((mode (uiop:symbol-call :sb-posix :stat-mode
+                   (uiop:symbol-call :sb-posix :fstat
+                    (sb-sys:fd-stream-fd *standard-output*)))))
+        (format t \"mode=~O~%\" (logand mode #o777))
+        (ok t)))"
+   (lambda (system)
+     (dolist (posix-p '(t nil))
+       (let ((expected-mode (if posix-p #o600 #o666)))
+         (dolist (style '(:quiet :jsonl))
+           (dolist (cli-p '(nil t))
+             (let ((mask (uiop:symbol-call :sb-posix :umask 0)))
+               (unwind-protect
+                    (multiple-value-bind (passed screen)
+                        (capture-run
+                         (lambda ()
+                           (let ((*modules* (if posix-p
+                                                *modules*
+                                                (remove "SB-POSIX" *modules* :test #'string-equal)))
+                                 (sb-ext:*module-provider-functions*
+                                   (when posix-p sb-ext:*module-provider-functions*)))
+                             (unless posix-p
+                               (assert (handler-case (progn (require "SB-POSIX") nil)
+                                         (error () t))))
+                             (if cli-p
+                                 (rove/cli::run-cli (list "-r" (string-downcase style) system))
+                                 (run system :style style)))))
+                      (ok (eql passed (if cli-p 0 t)))
+                      (let* ((marker (if (eq style :quiet) "  log: " "\"log\":\""))
+                             (start (search marker screen :from-end t))
+                             (path (when start
+                                     (let ((start (+ start (length marker))))
+                                       (subseq screen start
+                                               (position (if (eq style :quiet) #\Newline #\") screen :start start))))))
+                        (ok (and path (probe-file path)))
+                        (when (and path (probe-file path))
+                          (unwind-protect
+                               (progn
+                                 (ok (= expected-mode (logand #o777
+                                                             (uiop:symbol-call :sb-posix :stat-mode
+                                                              (uiop:symbol-call :sb-posix :stat path)))))
+                                 (ok (search (format nil "mode=~O" expected-mode)
+                                             (uiop:read-file-string path))))
+                            (delete-file path)))))
+                 (uiop:symbol-call :sb-posix :umask mask))))))))))
