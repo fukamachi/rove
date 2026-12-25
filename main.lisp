@@ -149,10 +149,11 @@ JUnit XML, whatever STYLE prints."))
                                 suite
                                 (lambda () (call-with-suite-test-hooks suite #'run-body)))))
                             (run-body))))
-            (finish-snapshots *stats*)
-            (when (some #'snapshot-failure-p (stats-results *stats*))
-              (summarize *stats*))
-            (values (passedp *stats*) result)))))))
+            (let ((passed (rove/core/stats::finalize-results
+                           *stats* (lambda () (finish-snapshots *stats*)))))
+              (when (some #'snapshot-failure-p (stats-results *stats*))
+                (summarize *stats*))
+              (values passed result))))))))
 
 (defun run-test-group (tests)
   (loop while tests

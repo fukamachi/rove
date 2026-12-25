@@ -98,6 +98,15 @@ Use `deftest` to define a named test.
 In `deftest`, write `:marks :slow` for one mark or `:marks (:slow :db)` for
 several. Use unquoted keywords.
 
+On SBCL, assertions in a thread started by a test count for that test.
+Join the thread inside the `deftest`.
+If the thread fails after the test ends, Rove reports the failure under that test.
+After Rove computes the run result, a failure or an error in an assertion
+causes a warning on standard error.
+Passing assertions after the test ends do not change the result.
+Threads that start outside a `deftest` do not have this behavior.
+If a test starts a thread pool, assertions in its threads count for that test.
+
 `:timeout` records a failed assertion when the test body exceeds the limit in
 seconds. Set the global default with `*default-test-timeout*`. A default of
 `nil` sets no time limit.

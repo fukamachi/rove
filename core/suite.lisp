@@ -308,12 +308,10 @@
       (quit-early ()
         (format *error-output* "~&Failed test, with the abort option enabled. ~%")))
 
-    (finish-snapshots *stats*)
-    (summarize *stats*)
-
-    (setf *last-suite-report* (stats-results *stats*))
-    (values (passedp *stats*)
-            (stats-results *stats*))))
+    (multiple-value-prog1
+        (rove/core/stats::finalize-results *stats* (lambda () (finish-snapshots *stats*)))
+      (summarize *stats*)
+      (setf *last-suite-report* (stats-results *stats*)))))
 
 (defun call-with-run-bail (limit function)
   (let ((*bail-state* (or (unless (rove/core/stats::deftest-context-p *stats*)

@@ -139,8 +139,9 @@
     result))
 
 (defun debug-on-error-p ()
-  (or *debug-on-error*
-      (toplevel-stats-p *stats*)))
+  (and (not (rove/core/stats::closed-worker-p *stats*))
+       (or *debug-on-error*
+           (toplevel-stats-p *stats*))))
 
 (defun source-filename ()
   #-sbcl nil

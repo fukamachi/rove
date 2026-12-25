@@ -76,6 +76,45 @@
 
 (defvar *running-deftest* nil)
 
+#+sbcl
+(defun deftest-thread-function (function)
+  (if (rove/core/stats::deftest-context-p *stats*)
+      (rove/core/stats::thread-context-function
+       (lambda (&rest args)
+         (let ((*running-deftest* t))
+           (apply function args))))
+      function))
+
+#+sbcl
+(defun inherit-deftest-thread (make-thread function &rest arguments)
+  (apply make-thread (deftest-thread-function function) arguments))
+
+#+sbcl
+(defun inherit-deftest-start (start-thread thread function arguments)
+  (funcall start-thread thread (deftest-thread-function function) arguments))
+
+#+sbcl
+(defun thread-start-symbol ()
+  (let ((start (find-symbol "START-THREAD" :sb-thread))
+        (arglist (find-symbol "%SIMPLE-FUN-ARGLIST" :sb-kernel)))
+    (cond ((and start (fboundp start) (sb-int:encapsulated-p start 'rove-thread-context))
+           start)
+          ((and start (fboundp start) arglist (fboundp arglist)
+                (typep (symbol-function start) (find-symbol "SIMPLE-FUN" :sb-kernel)))
+           (let ((arguments (funcall arglist (symbol-function start))))
+             (when (and (listp arguments) (every #'symbolp arguments)
+                        (equal (mapcar #'symbol-name arguments)
+                               '("THREAD" "FUNCTION" "ARGUMENTS")))
+               start))))))
+
+#+sbcl
+(eval-when (:load-toplevel :execute)
+  (let* ((start (thread-start-symbol))
+         (target (or start 'sb-thread:make-thread)))
+    (unless (sb-int:encapsulated-p target 'rove-thread-context)
+      (sb-int:encapsulate target 'rove-thread-context
+                          (if start #'inherit-deftest-start #'inherit-deftest-thread)))))
+
 (defun call-with-testing-with-options (desc name function &optional timeout definition)
   (when (and definition (deftest-withheld-p))
     (return-from call-with-testing-with-options nil))
