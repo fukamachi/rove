@@ -107,6 +107,20 @@
   (uiop:with-temporary-file (:pathname path :prefix "rove-" :type "log" :keep t)
     path))
 
+(defun call-with-worker-output (destination function)
+  #-sbcl (declare (ignore destination))
+  #-sbcl (funcall function)
+  #+sbcl
+  (let ((output (sb-ext:symbol-global-value '*standard-output*))
+        (errors (sb-ext:symbol-global-value '*error-output*)))
+    (unwind-protect
+         (progn
+           (setf (sb-ext:symbol-global-value '*standard-output*) destination
+                 (sb-ext:symbol-global-value '*error-output*) destination)
+           (funcall function))
+      (setf (sb-ext:symbol-global-value '*standard-output*) output
+            (sb-ext:symbol-global-value '*error-output*) errors))))
+
 (defgeneric call-with-quiet-log (reporter function))
 
 (defmethod call-with-quiet-log ((reporter quiet-reporter) function)
@@ -135,7 +149,7 @@
                            (*error-output* destination)
                            (rove/core/suite:*rove-standard-output* destination)
                            (rove/core/suite:*rove-error-output* destination))
-                      (funcall function)))
+                      (call-with-worker-output destination function)))
                (close log))))
       (setf (reporter-stream reporter) stream))))
 
