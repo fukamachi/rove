@@ -73,6 +73,8 @@
   (assert (rove:run :rove/tests/summary))
   (assert (rove:run :rove/tests/summary-deftest-names))
   (assert (rove:run :rove/tests/quiet-reporter))
+  #+sbcl
+  (assert (rove:run :rove/tests/thread-output))
   (assert (rove:run :rove/tests/print-case))
   (assert (rove:run :rove/tests/quiet-line-start))
   (assert (rove:run :rove/tests/cli-entry))

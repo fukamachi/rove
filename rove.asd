@@ -30,6 +30,7 @@
                "rove/tests/summary"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
+               "rove/tests/thread-output"
                "rove/tests/print-case"
                "rove/tests/quiet-line-start"
                "rove/tests/cli-entry"
