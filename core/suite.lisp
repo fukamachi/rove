@@ -28,6 +28,7 @@
                 #:*after-test-hooks*)
   (:import-from #:rove/core/suite/system
                 #:suite-hook-system
+                #:hooks-reachable-p
                 #:call-with-system-hooks
                 #:map-system-groups)
   (:import-from #:rove/core/snapshot
@@ -170,7 +171,8 @@
              (target-name (asdf:coerce-name designator)))
         (or (string= name target-name)
             (uiop:string-prefix-p (concatenate 'string name "/") target-name)
-            (uiop:string-prefix-p (concatenate 'string target-name "/") name)))))
+            (uiop:string-prefix-p (concatenate 'string target-name "/") name)
+            (hooks-reachable-p name designator)))))
 
 (defun gather-target-suites (targets name)
   (loop for target in targets

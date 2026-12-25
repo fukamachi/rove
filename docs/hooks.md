@@ -46,8 +46,9 @@ tests, a teardown error leaves the run.
 
 Define the hooks in a file belonging to the named system. For a
 package-inferred system such as `myapp/tests`, this includes dependencies
-under `myapp/tests/`. Loading a hook from a file outside the named system
-signals an error. You can also define hooks at the REPL.
+under `myapp/tests/`, and for a system without a source file of its own, the
+dependencies it lists from the same primary system. Loading a hook from a file
+outside the named system signals an error. You can also define hooks at the REPL.
 
 Rove uses the hook definitions already in memory. A package-inferred
 test file loaded alone runs without the hooks if it does not import the hook

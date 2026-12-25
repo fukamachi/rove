@@ -150,6 +150,11 @@ system. If the names differ, pass the ASDF system name to `rove:run`.
 To run tests in a package directly, pass a package designator (a
 package object, symbol, or string) to `rove:run-suite`.
 
+For a package-inferred system, `run` includes the dependencies named under the
+system (`myapp/tests/...`). A package-inferred system without a source file of
+its own also includes the dependencies it lists from the same primary system
+(`myapp/...`), so it can collect test files from anywhere in the project.
+
 ```common-lisp
 (run :myapp/tests)                              ; Uses the configured or detected reporter.
 (run :myapp/tests :style :spec)                 ; Detailed test output.

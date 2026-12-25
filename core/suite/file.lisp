@@ -2,6 +2,9 @@
   (:use #:cl)
   (:export #:resolve-file
            #:system-files
+           #:component-source-files
+           #:aggregate-system-p
+           #:package-inferred-system-component-names
            #:system-hook-components
            #:source-file-packages
            #:system-load-force
@@ -128,15 +131,37 @@ translations may be reconfigured during an interactive session."
      (mapcan #'component-source-files
              (copy-seq (asdf:component-children component))))))
 
+(defun dependency-name (spec)
+  "The system name a :depends-on entry names, or NIL."
+  (if (consp spec)
+      (case (first spec)
+        (:version (dependency-name (second spec)))
+        (:feature (when (uiop:featurep (second spec))
+                    (dependency-name (third spec)))))
+      (asdf:coerce-name spec)))
+
+(defun aggregate-system-p (system)
+  "True for a package-inferred system without a source file of its own."
+  (and (typep system 'asdf:package-inferred-system)
+       (null (component-source-files system))))
+
 (defun package-inferred-system-component-names (system-designator &optional strict-prefix-p)
+  "The names of the dependencies of a system whose files belong to it: those
+under its name and, for an aggregate, those it lists in its primary system."
   (let ((system (asdf:find-system system-designator)))
-    (let ((already-seen (make-hash-table :test 'equal))
-          (deps (mapcar #'string-downcase (asdf:component-sideway-dependencies system)))
-          (system-name (asdf:component-name system)))
+    (let* ((already-seen (make-hash-table :test 'equal))
+           (deps (loop for spec in (asdf:component-sideway-dependencies system)
+                       for name = (dependency-name spec)
+                       when name collect (string-downcase name)))
+           (system-name (asdf:component-name system))
+           (primary-prefix (when (aggregate-system-p system)
+                             (format nil "~A/" (asdf:primary-system-name system)))))
       (let ((system-component-names
               (remove-if-not (lambda (name)
                                (and (not (gethash name already-seen))
-                                    (system-component-p system-name name strict-prefix-p)))
+                                    (or (system-component-p system-name name strict-prefix-p)
+                                        (and primary-prefix
+                                             (uiop:string-prefix-p primary-prefix name)))))
                              deps)))
         (dolist (comp system-component-names)
           (setf (gethash comp already-seen) t))
@@ -146,19 +171,20 @@ translations may be reconfigured during an interactive session."
                 system-component-names)))))
 
 (defun package-inferred-system-files (system strict-prefix-p)
-  (mapcar (lambda (name)
-            (first (asdf:component-children (asdf:find-system name))))
-          (package-inferred-system-component-names system strict-prefix-p)))
+  (remove-duplicates
+   (mapcan (lambda (name)
+             (component-source-files (asdf:find-system name)))
+           (package-inferred-system-component-names system strict-prefix-p))
+   :from-end t))
 
 (defun system-load-force (system-designator)
   (let* ((system (asdf:find-system system-designator))
          (name (asdf:component-name system)))
     (if (typep system 'asdf:package-inferred-system)
-        (let ((prefix (concatenate 'string name "/")))
-          (cons name
-                (remove-if-not (lambda (component)
-                                 (uiop:string-prefix-p prefix component))
-                               (package-inferred-system-component-names system))))
+        (cons name
+              (remove-duplicates
+               (package-inferred-system-component-names system t)
+               :test #'equal :from-end t))
         t)))
 
 (defvar *snapshot-compile-outputs* nil)
@@ -207,13 +233,15 @@ package-inferred system."
 
 (defun system-hook-components (system)
   (if (typep system 'asdf:package-inferred-system)
-      (let ((name (asdf:component-name system)))
+      (let ((name (asdf:component-name system))
+            (listed (package-inferred-system-component-names system t)))
         (remove-if-not
          (lambda (component)
            (and (typep component 'asdf:cl-source-file)
                 (let ((owner (asdf:component-system component)))
                   (or (eq owner system)
-                      (system-component-p name (asdf:component-name owner) t)))))
+                      (system-component-p name (asdf:component-name owner) t)
+                      (member (asdf:component-name owner) listed :test #'equal)))))
          (asdf:required-components system :other-systems t)))
       (component-source-files system)))
 
