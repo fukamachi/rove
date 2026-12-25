@@ -245,41 +245,42 @@
               (escape-field (cdr capture) 240)))))
 
 (defun print-failure (stream seen object name descriptions)
-  (when (gethash object seen)
-    (return-from print-failure))
-  (setf (gethash object seen) t)
-  (typecase object
-    (rove/core/result:test
-     (let* ((definition (rove/core/result:test-definition object))
-            (test-name (and definition (rove/core/result:definition-name definition)))
-            (name (if test-name (qualified-name test-name) name))
-            (description (and (null definition) (rove/core/result:test-description object)))
-            (descriptions (if description (append descriptions (list description)) descriptions))
-            (*package* (or (and test-name (symbol-package test-name)) *package*))
-            (failures (rove/core/result:failed-tests object)))
-       (cond (failures
-              (dolist (failure failures)
-                (print-failure stream seen failure name descriptions)))
-             (t
-              (format stream "ERROR ~A~{ > ~A~}: planned ~D tests, ran ~D~%"
-                      name (mapcar (lambda (desc) (printed-field desc t)) descriptions)
-                      (rove/core/result::test-plan object) (length (rove/core/result:test-results object)))))))
-    (rove/core/result:assertion
-     (format stream "ERROR ~A~{ > ~A~}"
-             name (mapcar (lambda (desc) (printed-field desc t)) descriptions))
-     (let ((location (rove/core/result:assertion-source-location object)))
-       (when location
-         (format stream " ~A:~D" (escape-field (first location)) (second location))))
-     (write-string ": " stream)
-     (assertion-details object stream)
-     (terpri stream))))
+  (let ((seen-p (gethash object seen)))
+    (when (and seen-p (not (typep object 'rove/core/result:test)))
+      (return-from print-failure))
+    (setf (gethash object seen) t)
+    (typecase object
+      (rove/core/result:test
+       (let* ((definition (rove/core/result:test-definition object))
+              (test-name (and definition (rove/core/result:definition-name definition)))
+              (name (if test-name (qualified-name test-name) name))
+              (description (and (null definition) (rove/core/result:test-description object)))
+              (descriptions (if description (append descriptions (list description)) descriptions))
+              (*package* (or (and test-name (symbol-package test-name)) *package*))
+              (failures (rove/core/result:failed-tests object)))
+         (cond (failures
+                (dolist (failure failures)
+                  (print-failure stream seen failure name descriptions)))
+               ((not seen-p)
+                (format stream "ERROR ~A~{ > ~A~}: planned ~D tests, ran ~D~%"
+                        name (mapcar (lambda (desc) (printed-field desc t)) descriptions)
+                        (rove/core/result::test-plan object) (length (rove/core/result:test-results object)))))))
+      (rove/core/result:assertion
+       (format stream "ERROR ~A~{ > ~A~}"
+               name (mapcar (lambda (desc) (printed-field desc t)) descriptions))
+       (let ((location (rove/core/result:assertion-source-location object)))
+         (when location
+           (format stream " ~A:~D" (escape-field (first location)) (second location))))
+       (write-string ": " stream)
+       (assertion-details object stream)
+       (terpri stream)))))
 
 (defgeneric report-failure (reporter failure))
 
 (defmethod report-failure ((reporter quiet-reporter) failure)
   (let ((seen (quiet-output-reported (reporter-output reporter)))
         (stream (reporter-stream reporter)))
-    (unless (gethash failure seen)
+    (when (or (typep failure 'rove/core/result:test) (not (gethash failure seen)))
       (finish-bypass-lines)
       (print-failure stream seen failure "setup" nil)
       (finish-output stream))))
@@ -289,7 +290,7 @@
              (not (rove/core/stats:stats-snapshot-run reporter))
              (not (rove/reporter::group-result-p failure))
              (every (lambda (context) (member (rove/core/stats::stats-kind context) '(:system :suite)))
-                    (slot-value reporter 'rove/core/stats::contexts)))
+                    (rove/core/stats::stats-contexts reporter)))
     (report-failure reporter failure)))
 
 (defun print-total (reporter passed failed skipped)

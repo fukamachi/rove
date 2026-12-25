@@ -146,8 +146,9 @@
   (let* ((output (rove/reporter/quiet::reporter-output reporter))
          (seen (rove/reporter/quiet::quiet-output-reported output))
          (entry (gethash failure (recorded reporter)))
-         (package (if test package (or (car entry) package))))
-    (unless (gethash failure seen)
+         (package (if test package (or (car entry) package)))
+         (seen-p (gethash failure seen)))
+    (when (or (typep failure 'rove/core/result:test) (not seen-p))
       (setf (gethash failure seen) t)
       (etypecase failure
         (rove/core/result:assertion
@@ -165,7 +166,8 @@
                 (actual (length (rove/core/result:test-results failure))))
            (dolist (child (rove/core/result:failed-tests failure))
              (emit-failure reporter child package test descriptions))
-           (emit-plan-mismatch reporter package test descriptions plan actual)))))))
+           (unless seen-p
+             (emit-plan-mismatch reporter package test descriptions plan actual))))))))
 
 (defmethod rove/reporter/quiet::report-failure ((reporter jsonl-reporter) failure)
   (emit-failure reporter failure nil nil nil))

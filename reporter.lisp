@@ -243,7 +243,9 @@
         (*stats* reporter)
         (*worker-bindings* (acons '*stats* `',reporter (reporter-worker-bindings reporter))))
     (multiple-value-prog1
-        (call-with-worker-bindings (worker-default-symbols) function)
+        (unwind-protect
+             (call-with-worker-bindings (worker-default-symbols) function)
+          (rove/core/stats::close-thread-results reporter))
       (when *report-invocation*
         (let ((actual (rove/core/stats:context-test-count reporter))
               (results (summary-results reporter)))

@@ -65,6 +65,8 @@
   (assert (rove:run :rove/tests/drop-dissect))
   #+sbcl
   (assert (rove:run :rove/tests/drop-bordeaux-threads))
+  #+sbcl
+  (assert (rove:run :rove/tests/thread-assertions))
   (assert (rove:run :rove/tests/stream-write-string))
   (assert (rove:run :rove/tests/model))
   (assert (rove:run :rove/tests/marks))

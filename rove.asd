@@ -60,6 +60,7 @@
                "rove/tests/drop-cl-ppcre"
                "rove/tests/drop-dissect"
                "rove/tests/drop-bordeaux-threads"
+               "rove/tests/thread-assertions"
                "rove/tests/stream-write-string"
                "rove/tests/model"
                "rove/tests/snapshot"
