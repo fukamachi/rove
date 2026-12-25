@@ -1,5 +1,7 @@
 (defpackage #:rove/core/run
   (:use #:cl)
+  (:import-from #:rove/core/assertion
+                #:*quit-on-failure*)
   (:import-from #:rove/core/marks)
   (:import-from #:rove/core/result)
   (:import-from #:rove/core/stats)
@@ -50,7 +52,8 @@
 (defun write-failed-file (path status condition results incomplete-p)
   (when path
     (let ((names (make-hash-table :test 'equal))
-          (rerun-all-p (or condition (= status 2) incomplete-p)))
+          (rerun-all-p (or condition (= status 2) incomplete-p
+                           (and (= status 1) *quit-on-failure*))))
       (labels ((collect-failure (result)
                  (when (typep result 'rove/core/result:failed)
                    (let ((definition (and (typep result 'rove/core/result:test)

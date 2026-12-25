@@ -43,6 +43,7 @@
                "rove/tests/cli-target-multiple"
                "rove/tests/cli-bare-system-target"
                "rove/tests/cli-rerun"
+               "rove/tests/rerun-after-quit"
                "rove/tests/cli-bail"
                "rove/tests/cli-randomize"
                "rove/tests/run-logic-in-core"

@@ -89,6 +89,7 @@
   (assert (rove:run :rove/tests/cli-target-multiple))
   (assert (rove:run :rove/tests/cli-bare-system-target))
   (assert (rove:run :rove/tests/cli-rerun))
+  (assert (rove:run :rove/tests/rerun-after-quit))
   (assert (rove:run :rove/tests/cli-bail))
   (assert (rove:run :rove/tests/cli-randomize))
   (assert (rove:run :rove/tests/run-logic-in-core))

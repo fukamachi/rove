@@ -152,7 +152,8 @@ failures from the rerun.
 
 Before a test run, Rove writes a marker to the file. If the run is incomplete,
 uses `--list`, or reports a failure outside a deftest, the marker makes
-`--rerun` use the full target.
+`--rerun` use the full target. This also applies to a failed run with
+`rove:*quit-on-failure*` set to true at the end of the run.
 
 Rove reruns a `testing` block as part of its enclosing deftest.
 
