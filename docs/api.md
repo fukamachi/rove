@@ -169,6 +169,13 @@ its own also includes the dependencies it lists from the same primary system
 (run :myapp/tests :env '(("APP_ENV" . "test")))
 ```
 
+The first value of `run` is true when the run succeeds. It is `nil` when a test
+fails, and also when a system has no registered test; `run` warns with that
+system's name and still runs the other systems. This is judged before `:marks`,
+`:shard`, and `:rerun` narrow the tests, so a selection that leaves nothing to
+run does not fail. With `:list t` or an empty `:rerun` file, systems without
+tests are not reported.
+
 See [Reporters](cli.md#reporters) for reporter selection and quiet output.
 
 `run :marks` accepts a keyword or an expression that combines keywords with
@@ -194,7 +201,9 @@ selected tests, including their setup and teardown.
 
 ### run* (package-pattern &key style env)
 
-`run*` works like `run` and takes a pattern for test package names.
+`run*` works like `run` and takes a pattern for test package names. Because a
+pattern also matches helper files, its first value is `nil` for missing tests
+only when none of the matched systems has a test.
 
 ```common-lisp
 (run* "myapp/tests/*")

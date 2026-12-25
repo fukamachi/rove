@@ -137,7 +137,8 @@
                                    2)
                                   (failed-p 1)
                                   (t 0))))
-               (write-failed-file path status nil summary (or list-tests bailed-p))))
+               (write-failed-file path status nil summary
+                                  (or list-tests bailed-p (getf info :empty-system-p)))))
            (values passed results info))
       (when (and path (not completed))
         (write-failed-file path 2 nil (when reporter (rove/reporter::summary-results reporter)) nil)))))
