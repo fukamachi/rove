@@ -93,5 +93,5 @@
      (asdf:load-asd definition)
      (uiop:with-temporary-file (:pathname path)
        (handler-bind ((rove/core/suite::no-tests-found #'muffle-warning))
-         (ok (run name :style :none :failed-file path)))
+         (ng (run name :style :none :failed-file path)))
        (ok (equal (list (rerun-all-line)) (uiop:read-file-lines path)))))))

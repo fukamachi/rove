@@ -3,6 +3,7 @@
 (in-package #:rove/tests/no-suite-warning)
 
 (defvar *fixture-runs* 0)
+(defvar *setup-runs* 0)
 
 (defun write-fixture (directory file control &rest arguments)
   (let ((path (ensure-directories-exist (merge-pathnames file directory))))
@@ -113,7 +114,7 @@
      (multiple-value-bind (passed warnings)
          (warnings-during (lambda () (run-fixture empty)))
        (let ((no-tests (no-test-warnings warnings)))
-         (ok (eq t passed))
+         (ok (null passed))
          (ok (= 1 (length no-tests)))
          (ok (some (lambda (warning) (warning-mentions-p empty warning)) no-tests)))))))
 
@@ -142,7 +143,7 @@
      (multiple-value-bind (passed warnings)
          (warnings-during (lambda () (run-fixture (list classic empty))))
        (let ((no-tests (no-test-warnings warnings)))
-         (ok passed)
+         (ng passed)
          (ok (= 1 *fixture-runs*))
          (ok (= 1 (length no-tests)))
          (ok (some (lambda (warning) (warning-mentions-p empty warning)) no-tests))
@@ -169,3 +170,131 @@
                            (warning-mentions-p "output translation probe failed" warning))
                          warnings))))
         (setf (fdefinition 'asdf:apply-output-translations) translate)))))
+
+(defun call-with-empty-run-fixtures (function)
+  (uiop:with-temporary-file (:pathname marker :prefix "rove-empty-run-")
+    (let* ((root (merge-pathnames (format nil "~A/" (pathname-name marker))
+                                  (truename (uiop:pathname-directory-pathname marker))))
+           (passing "rove-empty-run-a")
+           (empty "rove-empty-run-empty")
+           (app "rove-empty-app")
+           (foo "rove-empty-app/tests/foo")
+           (none "rove-empty-app/tests/none")
+           (asdf:*central-registry* (cons root asdf:*central-registry*))
+           (rove/core/suite/file::*file-package* (make-hash-table :test 'equal))
+           (rove/core/suite/package::*package-suites* (make-hash-table :test 'eq))
+           (*fixture-runs* 0)
+           (*setup-runs* 0)
+           (test "(rove:deftest counted-test
+                    (incf rove/tests/no-suite-warning::*fixture-runs*)
+                    (rove:ok t))"))
+      (unwind-protect
+           (progn
+             (loop for (name body) in (list (list passing test) (list empty "(rove:setup nil)"))
+                   do (write-fixture root (format nil "~A.asd" name)
+                                     "(asdf:defsystem ~S :depends-on (\"rove\")
+                                        :components ((:file ~S)))"
+                                     name name)
+                      (write-fixture-package root (format nil "~A.lisp" name) name body))
+             (write-fixture root "rove-empty-app.asd"
+                            "(asdf:defsystem ~S :class :package-inferred-system)
+                             (asdf:defsystem ~S :class :package-inferred-system
+                               :depends-on (~S ~S))"
+                            app "rove-empty-app/tests" foo none)
+             (write-fixture-package root "tests/foo.lisp" foo
+                                    (format nil "(rove:system-setup \"rove-empty-app/tests\"
+                                                   (incf rove/tests/no-suite-warning::*setup-runs*))~%~A"
+                                            test))
+             (write-fixture-package root "tests/none.lisp" none "(rove:setup nil)")
+             (funcall function passing empty foo none))
+        (dolist (name (list foo none "rove-empty-app/tests" app empty passing))
+          (asdf:clear-system name)
+          (let ((package (find-package (string-upcase name))))
+            (when package
+              (delete-package package))))
+        (uiop:delete-directory-tree root :validate t :if-does-not-exist :ignore)))))
+
+(defun check-run (expected-passed expected-empty function)
+  "Call FUNCTION and check its first value and the systems it warns about."
+  (multiple-value-bind (passed warnings)
+      (warnings-during function)
+    (ok (eq expected-passed passed))
+    (let ((no-tests (no-test-warnings warnings)))
+      (ok (= (length expected-empty) (length no-tests)))
+      (ok (every #'warning-mentions-p expected-empty no-tests)))))
+
+(defun run-pattern (pattern)
+  (let ((rove/core/stats:*stats* nil)
+        (rove/core/suite:*last-suite-report* nil))
+    (rove:run* pattern :style :none)))
+
+(deftest inferred-system-without-tests
+  (call-with-empty-run-fixtures
+   (lambda (passing empty foo none)
+     (declare (ignore empty foo))
+     (check-run nil (list none) (lambda () (run-fixture none)))
+     (check-run t '() (lambda () (run-fixture passing))))))
+
+(deftest empty-system-among-others
+  (call-with-empty-run-fixtures
+   (lambda (passing empty foo none)
+     (check-run nil (list empty) (lambda () (run-fixture (list passing empty))))
+     (ok (= 1 *fixture-runs*))
+     ;; foo's system-setup also covers "none", so foo's run takes its suite.
+     (check-run nil (list none) (lambda () (run-fixture (list foo none))))
+     (ok (= 2 *fixture-runs*))
+     (ok (= 1 *setup-runs*)))))
+
+(deftest wildcard-run-with-empty-systems
+  (call-with-empty-run-fixtures
+   (lambda (passing empty foo none)
+     (declare (ignore foo none))
+     (asdf:find-system passing)
+     (asdf:find-system empty)
+     (check-run t (list empty) (lambda () (run-pattern "rove-empty-run-*")))
+     (ok (= 1 *fixture-runs*))
+     (check-run nil (list empty) (lambda () (run-pattern "rove-empty-run-e*"))))))
+
+(deftest failed-file-of-empty-system-reruns-everything
+  (call-with-empty-run-fixtures
+   (lambda (passing empty foo none)
+     (declare (ignore foo none))
+     (uiop:with-temporary-file (:pathname path)
+       (check-run nil (list empty)
+                  (lambda () (run-fixture (list passing empty) :failed-file path)))
+       (check-run nil (list empty)
+                  (lambda () (run-fixture (list passing empty) :rerun path :failed-file path)))
+       (ok (= 2 *fixture-runs*))))))
+
+(deftest selections-that-leave-nothing-pass
+  (call-with-empty-run-fixtures
+   (lambda (passing empty foo none)
+     (declare (ignore empty foo none))
+     (uiop:with-temporary-file (:pathname path)
+       (dolist (options (list (list :marks :absent)
+                              (list :rerun path)
+                              (list :list t)))
+         (multiple-value-bind (passed warnings)
+             (warnings-during (lambda () (apply #'run-fixture passing options)))
+           (ok (eq t passed))
+           (ng (no-test-warnings warnings))))
+       ;; One of two shards holds the only test, so the other is empty.
+       (dolist (shard '(0 1))
+         (check-run t '() (lambda () (run-fixture passing :shard shard :shards 2))))
+       (ok (= 1 *fixture-runs*))))))
+
+(deftest spec-report-without-tests
+  (call-with-empty-run-fixtures
+   (lambda (passing empty foo none)
+     (declare (ignore foo none))
+     (flet ((report (system)
+              (with-output-to-string (stream)
+                (let ((rove:*enable-colors* nil)
+                      (rove/reporter::*report-stream* stream))
+                  (warnings-during (lambda ()
+                                     (let ((rove/core/stats:*stats* nil)
+                                           (rove/core/suite:*last-suite-report* nil))
+                                       (rove:run system :style :spec))))))))
+       (let ((output (report empty)))
+         (ng (search "tests passed" output)))
+       (ok (search "1 test passed" (report passing)))))))

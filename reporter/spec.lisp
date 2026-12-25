@@ -111,9 +111,13 @@
     (format-failure-tests stream passed failed pending)
 
     (format stream "~2&Summary:~%")
-    (if (= 0 (length failed))
-      (format stream "  All ~D test~:*~P passed.~%"
-              (length passed))
-      (format stream "  ~D test~:*~P failed.~{~%    - ~A~}~%"
-              (length failed)
-              (mapcar #'summary-name failed)))))
+    (cond
+      (failed
+       (format stream "  ~D test~:*~P failed.~{~%    - ~A~}~%"
+               (length failed)
+               (mapcar #'summary-name failed)))
+      ((or passed pending)
+       (format stream "  All ~D test~:*~P passed.~%"
+               (length passed)))
+      (t
+       (format stream "  No tests ran.~%")))))

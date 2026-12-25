@@ -104,6 +104,9 @@
          (loop for (,k . ,v) in ,before-env
                do (setf (uiop:getenv ,k) ,v))))))
 
+(defvar *wildcard-run* nil
+  "True while RUN* calls RUN: its pattern also matches systems without tests.")
+
 (defgeneric run-test (test-name &key style)
   (:documentation "Run a single test function."))
 
@@ -210,7 +213,10 @@ JUnit XML, whatever STYLE prints."))
          (*mark-expr* (unless selecting mark-expr))
          (*mark-match-found-p* nil)
          (*shard* (unless selecting shard))
-         (*shard-count* (unless selecting shards)))
+         (*shard-count* (unless selecting shards))
+         (any-tests-p *wildcard-run*)
+         (*wildcard-run* nil)
+         (empty-p nil))
     (when *collect-test-suites*
       (with-local-envs env
         (mapc #'run-system (uiop:ensure-list target)))
@@ -234,11 +240,14 @@ JUnit XML, whatever STYLE prints."))
                              (with-reporter (if style-supplied-p style (resolve-default-reporter))
                                (funcall remember-reporter *stats*)
                                (begin-snapshot-run *stats*)
-                               (run-system-tests target (not allow-empty-p)))
+                               (multiple-value-bind (passed results empty)
+                                   (run-system-tests target (not allow-empty-p) any-tests-p)
+                                 (setf empty-p empty)
+                                 (values passed results)))
                            (emit-annotations output results)
                            (when junit-file
                              (write-junit-file junit-file results))
-                           (values passed results))))))))))
+                           (values passed results (when empty-p (list :empty-system-p t))))))))))))
             :rerun rerun :list-tests list :durations durations
             :marks (when selecting mark-expr) :shard shard :shards (when selecting shards))))
       (when (or (and *mark-expr* (not *mark-match-found-p*))
@@ -247,6 +256,7 @@ JUnit XML, whatever STYLE prints."))
       (remf info :no-mark-match-p)
       (remf info :filtered-p)
       (remf info :allow-empty-p)
+      (remf info :empty-system-p)
       (if info
           (values (and passed (not (getf info :unknown-rerun-name))) results info)
           (values passed results)))))
@@ -265,7 +275,8 @@ JUnit XML, whatever STYLE prints."))
            (system-names
              (remove-if-not matcher (asdf:registered-systems))))
       (when system-names
-        (apply #'run system-names args)))))
+        (let ((*wildcard-run* t))
+          (apply #'run system-names args))))))
 
 (unless *stats*
   (use-reporter (if (eq *default-reporter* :auto) :spec *default-reporter*)))

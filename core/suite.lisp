@@ -74,6 +74,15 @@
              (format stream "No tests found for system ~A."
                      (no-tests-found-system-name condition)))))
 
+(defvar *empty-system-flags* '()
+  "For each system of the current RUN-SYSTEM-TESTS, whether it had no registered test.")
+
+(defun check-empty-system (system suites)
+  (let ((empty (notany (lambda (suite) (and suite (suite-tests suite))) suites)))
+    (push empty *empty-system-flags*)
+    (when empty
+      (warn 'no-tests-found :system-name (asdf:component-name system)))))
+
 (defgeneric call-with-system-load-output (stats function)
   (:method (stats function)
     (declare (ignore stats))
@@ -127,16 +136,12 @@
   (call-with-system-tests
    *stats*
    (lambda ()
-     (let ((system-name (asdf:component-name system))
-           (test-count 0))
-       (system-tests-begin *stats* system)
-       (with-context (context :name system-name :kind :system)
-         (when warn-on-empty
-           (setf test-count (loop for suite in suites when suite sum (length (suite-tests suite)))))
-         (funcall function))
-       (when (and warn-on-empty (zerop test-count))
-         (warn 'no-tests-found :system-name system-name))
-       (system-tests-finish *stats* system)))))
+     (system-tests-begin *stats* system)
+     (with-context (context :name (asdf:component-name system) :kind :system)
+       (funcall function))
+     (when warn-on-empty
+       (check-empty-system system suites))
+     (system-tests-finish *stats* system))))
 
 (defstruct system-target
   designator system suites pending loaded-p shuffled-p suite-seeds seed-end)
@@ -265,14 +270,17 @@
         do (load-system-target target)
            (let ((system (system-target-system target))
                  (suites (system-target-pending target)))
-             (when (or suites (null (system-target-suites target)))
+             (if (or suites (null (system-target-suites target)))
                (flet ((run-suites ()
                         (run-package-suites (target-suites-in-run-order target suites)
                                             system target later)))
                  (if system
                      (call-with-loaded-system-suites system (system-target-suites target)
                                                      warn-on-empty #'run-suites)
-                     (run-suites)))))))
+                     (run-suites)))
+               ;; Every suite already ran within an earlier target's system hooks.
+               (when (and system warn-on-empty)
+                 (check-empty-system system (system-target-suites target)))))))
 
 (defgeneric run-system (system)
   (:method ((system symbol))
@@ -332,18 +340,27 @@
                                          info))
           (values passed results)))))
 
-(defun run-system-tests (system-designators &optional (warn-on-empty-p t))
-  (let ((*snapshot-compile-outputs* (when *update-snapshots*
+(defun run-system-tests (system-designators &optional (warn-on-empty-p t) any-tests-p)
+  "Run the tests of SYSTEM-DESIGNATORS, warning about each system without tests.
+The third value is true when such a system fails the run, and then the first
+value is NIL. With ANY-TESTS-P, only a run where no system has a test fails."
+  (let ((*empty-system-flags* '())
+        (*snapshot-compile-outputs* (when *update-snapshots*
                                       (make-hash-table :test 'equal)))
         (system-designators (if (listp system-designators)
                                system-designators
                                (list system-designators))))
-    (call-with-suite
-     (lambda ()
-       (run-system-targets
-        (mapcar (lambda (designator) (make-system-target :designator designator))
-                system-designators)
-        warn-on-empty-p)))))
+    (multiple-value-bind (passed results)
+        (call-with-suite
+         (lambda ()
+           (run-system-targets
+            (mapcar (lambda (designator) (make-system-target :designator designator))
+                    system-designators)
+            warn-on-empty-p)))
+      (let ((empty (if any-tests-p
+                       (and *empty-system-flags* (every #'identity *empty-system-flags*))
+                       (some #'identity *empty-system-flags*))))
+        (values (and passed (not empty)) results empty)))))
 
 (defun run-test-functions (test-functions)
   (call-with-suite
