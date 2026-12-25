@@ -51,7 +51,7 @@
             (ok (funcall rove/tests/cli-target::*nested-run*)))
           (ok rove/tests/cli-target::*pass*))
         (deftest (parse-int :marks :fast) (push :foo rove/tests/cli-target::*events*) (ok t))
-        (deftest add (push :add rove/tests/cli-target::*events*) (ok t))
+        (deftest add (push :add rove/tests/cli-target::*events*) (ok rove/tests/cli-target::*pass*))
         (deftest parse.dotted (ok t))" stream))
     (with-open-file (stream (merge-pathnames "tests/bar.lisp" root) :direction :output)
       (unless inferred-p
@@ -146,6 +146,36 @@
            (ok (= 0 (invoke-cli (string-right-trim '(#\Newline) output))))
            (ok (equal '(:setup :before :add :after :teardown) (reverse *events*))))
          (ok (= 0 (invoke-cli (concatenate 'string foo "::parse.dotted")))))))))
+
+(deftest rerun-imported-test-name
+  (dolist (inferred-p '(nil t))
+    (call-with-target-project
+     inferred-p
+     (lambda (system foo bar)
+       (declare (ignore bar))
+       (let ((target (concatenate 'string foo "::add"))
+             (*events* nil))
+         (uiop:with-temporary-file (:pathname path)
+           (let ((file (namestring path)))
+             (multiple-value-bind (status listed) (invoke-cli target "--list")
+               (ok (= 0 status))
+               (let ((*pass* nil))
+                 (ok (= 1 (invoke-cli target "--failed-file" file))))
+               (let ((failed (uiop:read-file-string path)))
+                 (ok (equal (format nil "~A/code::add~%" system) failed))
+                 (dolist (contents (list listed failed (concatenate 'string listed failed listed)))
+                   (with-open-file (stream path :direction :output :if-exists :supersede)
+                     (write-string contents stream))
+                   (dolist (*pass* '(nil t))
+                     (setf *events* nil)
+                     (ok (= (if *pass* 0 1) (invoke-cli system "--rerun" file)))
+                     (ok (equal '(:setup :before :add :after :teardown) (reverse *events*)))
+                     (setf *events* nil)
+                     (ok (eq *pass* (rove:run system :rerun file :style :none)))
+                     (ok (equal '(:setup :before :add :after :teardown) (reverse *events*)))))))
+             (with-open-file (stream path :direction :output :if-exists :supersede)
+               (format stream "~A::missing~%" foo))
+             (ok (= 2 (invoke-cli system "--rerun" file))))))))))
 
 (deftest fallback-system-and-test-op
   (call-with-cli-fixture

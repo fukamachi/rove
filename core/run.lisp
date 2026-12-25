@@ -28,11 +28,24 @@
     (loop for name being the hash-key of names using (hash-value seen)
           unless seen return name)))
 
-(defun rerun-selected-p (name names)
+(defun test-label (name &optional suite)
+  (cons (if suite
+            (rove/core/suite/package:suite-name suite)
+            (string-downcase (package-name (or (symbol-package name) *package*))))
+        (string-downcase (symbol-name name))))
+
+(defun qualified-label (label)
+  (rove/reporter/quiet::escape-field (format nil "~A::~A" (car label) (cdr label))))
+
+(defun rerun-selected-p (name suite names)
   (or (null names)
-      (let ((label (rove/reporter/quiet::qualified-name name)))
-        (when (nth-value 1 (gethash label names))
-          (setf (gethash label names) t)))))
+      (let ((matched-p nil))
+        (dolist (label (list (rove/reporter/quiet::qualified-name name)
+                             (when suite (qualified-label (test-label name suite))))
+                       matched-p)
+          (when (and label (nth-value 1 (gethash label names)))
+            (setf (gethash label names) t
+                  matched-p t))))))
 
 (defun write-failed-file (path status condition results incomplete-p)
   (when path
@@ -84,7 +97,7 @@
                                 (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name)))))
                       (when matches-marks-p
                         (setf mark-match-found-p t))
-                      (cond ((not (and (rerun-selected-p name names)
+                      (cond ((not (and (rerun-selected-p name suite names)
                                        matches-marks-p
                                        (or (null shards)
                                            (rove/core/suite/package::test-in-shard-p name shard shards))))

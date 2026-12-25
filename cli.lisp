@@ -7,6 +7,7 @@
   (:import-from #:rove/core/snapshot)
   (:import-from #:rove/core/stats)
   (:import-from #:rove/core/marks)
+  (:import-from #:rove/core/run #:test-label #:qualified-label)
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet)
   (:import-from #:rove/reporter/jsonl)
@@ -334,15 +335,6 @@ Example: rove my-app/tests::example-test")
                        (typep invocation 'rove/reporter/jsonl::jsonl-invocation))
              (rove/reporter::finish-report-invocation invocation results))
            (values (if failed 1 0) condition results)))))
-
-(defun test-label (name &optional suite)
-  (cons (if suite
-            (rove/core/suite/package:suite-name suite)
-            (string-downcase (package-name (or (symbol-package name) *package*))))
-        (string-downcase (symbol-name name))))
-
-(defun qualified-label (label)
-  (rove/reporter/quiet::escape-field (format nil "~A::~A" (car label) (cdr label))))
 
 (defun emit-test-record (invocation stream label type &optional seconds)
   (cond
