@@ -285,16 +285,15 @@ Example: rove my-app/tests::example-test")
                                     (when (eq invocation (rove/reporter::enclosing-run-invocation))
                                       rove/core/stats:*stats*))))))
     (if (cdr targets)
-        (rove:with-local-envs rove:*default-env*
-          (let ((run (rove/core/run::resolve-targets targets system)))
-            (rove/ci/github-annotations:call-with-annotation-output
-             (lambda (output)
-               (multiple-value-bind (passed results)
-                   (rove:with-reporter rove:*default-reporter*
-                     (rove/core/snapshot:begin-snapshot-run rove/core/stats:*stats*)
-                     (funcall run))
-                 (declare (ignore passed))
-                 (rove/ci/github-annotations:emit-annotations output results))))))
+        (let ((run (rove/core/run::resolve-targets targets system rove:*default-env*)))
+          (rove/ci/github-annotations:call-with-annotation-output
+           (lambda (output)
+             (multiple-value-bind (passed results)
+                 (rove:with-reporter rove:*default-reporter*
+                   (rove/core/snapshot:begin-snapshot-run rove/core/stats:*stats*)
+                   (funcall run))
+               (declare (ignore passed))
+               (rove/ci/github-annotations:emit-annotations output results)))))
         (run-target (first targets) system)))
   (values nil nil))
 

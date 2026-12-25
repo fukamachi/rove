@@ -93,16 +93,7 @@
         (t :spec)))
 
 (defmacro with-local-envs (env &body body)
-  (let ((before-env (gensym "BEFORE-ENV"))
-        (k (gensym "K"))
-        (v (gensym "V")))
-    `(let ((,before-env
-             (loop for (,k . ,v) in ,env
-                   collect (cons ,k (or (uiop:getenv ,k) ""))
-                   do (setf (uiop:getenv ,k) ,v))))
-       (unwind-protect (progn ,@body)
-         (loop for (,k . ,v) in ,before-env
-               do (setf (uiop:getenv ,k) ,v))))))
+  `(rove/core/run::call-with-local-envs ,env (lambda () ,@body)))
 
 (defvar *wildcard-run* nil
   "True while RUN* calls RUN: its pattern also matches systems without tests.")
@@ -219,7 +210,10 @@ JUnit XML, whatever STYLE prints."))
          (*wildcard-run* nil)
          (empty-p nil))
     (when *collect-test-suites*
-      (with-local-envs env
+      (let* ((collect *collect-test-suites*)
+             (*collect-test-suites*
+               (lambda (system suite)
+                 (funcall collect system suite mark-expr env))))
         (mapc #'run-system (uiop:ensure-list target)))
       (return-from run (values t nil)))
     (multiple-value-bind (passed results info)
