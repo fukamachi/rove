@@ -210,30 +210,41 @@
         (format t \"mode=~O~%\" (logand mode #o777))
         (ok t)))"
    (lambda (system)
-     (dolist (style '(:quiet :jsonl))
-       (dolist (cli-p '(nil t))
-         (let ((mask (uiop:symbol-call :sb-posix :umask 0)))
-           (unwind-protect
-                (multiple-value-bind (passed screen)
-                    (capture-run
-                     (lambda ()
-                       (if cli-p
-                           (rove/cli::run-cli (list "-r" (string-downcase style) system))
-                           (run system :style style))))
-                  (ok (eql passed (if cli-p 0 t)))
-                  (let* ((marker (if (eq style :quiet) "  log: " "\"log\":\""))
-                         (start (search marker screen :from-end t))
-                         (path (when start
-                                 (let ((start (+ start (length marker))))
-                                   (subseq screen start
-                                           (position (if (eq style :quiet) #\Newline #\") screen :start start))))))
-                    (ok (and path (probe-file path)))
-                    (when (and path (probe-file path))
-                      (unwind-protect
-                           (progn
-                             (ok (= #o600 (logand #o777
-                                                 (uiop:symbol-call :sb-posix :stat-mode
-                                                  (uiop:symbol-call :sb-posix :stat path)))))
-                             (ok (search "mode=600" (uiop:read-file-string path))))
-                        (delete-file path)))))
-             (uiop:symbol-call :sb-posix :umask mask))))))))
+     (dolist (posix-p '(t nil))
+       (let ((expected-mode (if posix-p #o600 #o666)))
+         (dolist (style '(:quiet :jsonl))
+           (dolist (cli-p '(nil t))
+             (let ((mask (uiop:symbol-call :sb-posix :umask 0)))
+               (unwind-protect
+                    (multiple-value-bind (passed screen)
+                        (capture-run
+                         (lambda ()
+                           (let ((*modules* (if posix-p
+                                                *modules*
+                                                (remove "SB-POSIX" *modules* :test #'string-equal)))
+                                 (sb-ext:*module-provider-functions*
+                                   (when posix-p sb-ext:*module-provider-functions*)))
+                             (unless posix-p
+                               (assert (handler-case (progn (require "SB-POSIX") nil)
+                                         (error () t))))
+                             (if cli-p
+                                 (rove/cli::run-cli (list "-r" (string-downcase style) system))
+                                 (run system :style style)))))
+                      (ok (eql passed (if cli-p 0 t)))
+                      (let* ((marker (if (eq style :quiet) "  log: " "\"log\":\""))
+                             (start (search marker screen :from-end t))
+                             (path (when start
+                                     (let ((start (+ start (length marker))))
+                                       (subseq screen start
+                                               (position (if (eq style :quiet) #\Newline #\") screen :start start))))))
+                        (ok (and path (probe-file path)))
+                        (when (and path (probe-file path))
+                          (unwind-protect
+                               (progn
+                                 (ok (= expected-mode (logand #o777
+                                                             (uiop:symbol-call :sb-posix :stat-mode
+                                                              (uiop:symbol-call :sb-posix :stat path)))))
+                                 (ok (search (format nil "mode=~O" expected-mode)
+                                             (uiop:read-file-string path))))
+                            (delete-file path)))))
+                 (uiop:symbol-call :sb-posix :umask mask))))))))))

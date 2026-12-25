@@ -80,10 +80,8 @@
        (= (uiop:symbol-call :sb-posix :syscall-errno condition)
           (symbol-value (find-symbol "EEXIST" :sb-posix)))))
 
-(defun create-quiet-log ()
-  #+(and sbcl unix)
-  (require "SB-POSIX")
-  #+(and sbcl unix)
+#+(and sbcl unix)
+(defun create-posix-quiet-log ()
   (loop with state = (make-random-state t)
         for path = (merge-pathnames
                     (format nil "rove-~36,8,'0R-tmp.log" (random (expt 36 8) state))
@@ -99,8 +97,13 @@
           do (unwind-protect
                   (uiop:symbol-call :sb-posix :fchmod fd #o600)
                (uiop:symbol-call :sb-posix :close fd))
-             (return path))
-  #-(and sbcl unix)
+             (return path)))
+
+(defun create-quiet-log ()
+  #+(and sbcl unix)
+  (when (handler-case (progn (require "SB-POSIX") t)
+          (error () nil))
+    (return-from create-quiet-log (create-posix-quiet-log)))
   (uiop:with-temporary-file (:pathname path :prefix "rove-" :type "log" :keep t)
     path))
 
