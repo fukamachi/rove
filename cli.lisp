@@ -240,28 +240,30 @@ Example: rove my-app/tests::example-test")
           (rove:run-suite suite :style rove:*default-reporter*)))))
 
 (defun run-system-lisp (component system)
-  (rove/core/suite::load-system-tests system)
   (let* ((files (cons (asdf:component-pathname component)
                       (asdf:input-files (asdf:make-operation 'asdf:load-op) component)))
-         (packages (rove/core/suite/file::ordered-packages
-                    (mapcar #'rove/core/suite/file::file-test-packages files)))
-         (rove/core/suite/package::*target-test-filter*
-           (lambda (name suite)
-             (declare (ignore suite))
-             (member (get name 'rove/core/suite/package::test-load-pathname)
-                     files :test #'equal))))
-    (run-lisp-suites packages system)))
+         (rove/reporter::*load-plan-files* files))
+    (rove/core/suite::load-system-tests system)
+    (let ((packages (rove/core/suite/file::ordered-packages
+                     (mapcar #'rove/core/suite/file::file-test-packages files)))
+          (rove/core/suite/package::*target-test-filter*
+            (lambda (name suite)
+              (declare (ignore suite))
+              (member (get name 'rove/core/suite/package::test-load-pathname)
+                      files :test #'equal))))
+      (run-lisp-suites packages system))))
 
 (defun run-lisp (path system-option)
-  (multiple-value-bind (component system) (lisp-target-component path system-option)
-    (if component
-        (run-system-lisp component system)
-        (run-lisp-suites
-         (rove/core/stats:call-with-report-phase
-          rove/core/stats:*stats* :load (namestring path) path
-          (lambda ()
-            (let ((*package* (find-package :cl-user)))
-              (rove/core/suite/package:load-test-file-packages path))))))))
+  (let ((rove/reporter::*load-plan-files* (list (truename path))))
+    (multiple-value-bind (component system) (lisp-target-component path system-option)
+      (if component
+          (run-system-lisp component system)
+          (run-lisp-suites
+           (rove/core/stats:call-with-report-phase
+            rove/core/stats:*stats* :load (namestring path) path
+            (lambda ()
+              (let ((*package* (find-package :cl-user)))
+                (rove/core/suite/package:load-test-file-packages path)))))))))
 
 (defun run-target (target system)
   (cond ((file-target-p target)
@@ -297,6 +299,9 @@ Example: rove my-app/tests::example-test")
 
 (defun finish-invocation (target invocation condition interrupted-reporter
                           options allow-empty-p filtered-p unknown-name bailed-p around-entry-error-p)
+  (unless (or condition (cli-options-list-tests options))
+    (rove/reporter::check-load-plan invocation
+                                    (and (stringp target) (uiop:string-suffix-p target ".lisp"))))
   (let* ((target-label (let ((*print-pretty* nil)) (prin1-to-string target)))
          (interrupted-run-p
            (and condition
@@ -307,8 +312,7 @@ Example: rove my-app/tests::example-test")
          (results (append (rove/reporter::invocation-results invocation) interrupted-results))
          (failed (or bailed-p
                      (some #'failed-result-p results)
-                     (and (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
-                          (rove/reporter/jsonl::invocation-plan-mismatch-p invocation)))))
+                     (rove/reporter::invocation-plan-mismatch-p invocation))))
     (cond ((or around-entry-error-p (typep condition 'rove/core/run::no-target-tests))
            (values 2 condition results))
           ((and unknown-name (or (null condition) failed))
@@ -358,6 +362,7 @@ Example: rove my-app/tests::example-test")
 
 (defun run-selected-targets (targets invocation options stream)
   (let* ((rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*))
+         (rove/reporter::*check-run-plans* (not (cli-options-list-tests options)))
          (around-entry-error nil)
          (rove/core/suite/package::*note-around-entry-error*
            (lambda (condition) (setf around-entry-error condition))))
@@ -581,9 +586,7 @@ Example: rove my-app/tests::example-test")
                   (unless (or (= status 2) (cli-options-list-tests options))
                     (emit-junit (when junit-p *standard-output*)
                                 (cli-options-junit-file options)
-                                (if (typep invocation 'rove/reporter/jsonl::jsonl-invocation)
-                                    (append results (rove/reporter/jsonl::invocation-summary-failures invocation))
-                                    results)))
+                                (append results (rove/reporter::invocation-summary-failures invocation))))
                   (values status condition run-info))))
           (error (condition)
             (values 2 condition)))
