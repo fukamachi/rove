@@ -151,9 +151,9 @@ To run tests in a package directly, pass a package designator (a
 package object, symbol, or string) to `rove:run-suite`.
 
 For a package-inferred system, `run` includes the dependencies named under the
-system (`myapp/tests/...`). A package-inferred system without a source file of
-its own also includes the dependencies it lists from the same primary system
-(`myapp/...`), so it can collect test files from anywhere in the project.
+system (`myapp/tests/...`). If the system has no source file of its own, `run`
+also includes the dependencies it lists from the same primary system
+(`myapp/...`). Such a system can collect test files from the whole project.
 
 ```common-lisp
 (run :myapp/tests)                              ; Uses the configured or detected reporter.
@@ -170,11 +170,13 @@ its own also includes the dependencies it lists from the same primary system
 ```
 
 The first value of `run` is true when the run succeeds. It is `nil` when a test
-fails, and also when a system has no registered test; `run` warns with that
-system's name and still runs the other systems. This is judged before `:marks`,
-`:shard`, and `:rerun` narrow the tests, so a selection that leaves nothing to
-run does not fail. With `:list t` or an empty `:rerun` file, systems without
-tests are not reported.
+fails or when a system has no registered test. In the second case, `run` warns
+with the name of that system and still runs the other systems.
+
+A filter does not make a system empty. If `:marks` or `:shard` leaves no test to
+run, the run succeeds. The same is true for an empty `:rerun` file. But a
+`:rerun` file that names an unknown test makes the first value `nil`. With
+`:list t` or an empty `:rerun` file, `run` does not report systems without tests.
 
 See [Reporters](cli.md#reporters) for reporter selection and quiet output.
 
@@ -199,11 +201,11 @@ selected tests, including their setup and teardown.
 - `:list t` adds the selected deftest names to `:tests` in the third return
   value without running them.
 
-### run* (package-pattern &key style env)
+### run* (target-pattern &key style env)
 
-`run*` works like `run` and takes a pattern for test package names. Because a
-pattern also matches helper files, its first value is `nil` for missing tests
-only when none of the matched systems has a test.
+`run*` works like `run` and takes a pattern for system names. A pattern
+can also match helper files. Thus a system without tests makes the first value
+`nil` only when none of the matched systems has a test.
 
 ```common-lisp
 (run* "myapp/tests/*")
