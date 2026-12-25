@@ -102,7 +102,7 @@ With `-r junit`, `--durations` writes its timing lines to standard error.
 The CLI returns one exit code per invocation.
 
 - `0` means all tests passed.
-- `1` means a test or assertion failed.
+- `1` means a test or assertion failed, or the test count did not match the plan.
 - `2` means an error stopped the invocation before Rove reported any failure.
   Examples include invalid arguments, a load error, a setup or hook error, or
   an empty test suite. The CLI also returns `2` if it cannot write the JUnit file.

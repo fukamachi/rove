@@ -41,9 +41,23 @@
    (run-style :initarg :run-style :initform nil :reader invocation-run-style)
    (load-result-entries :initform (make-hash-table :test 'eq)
                         :reader invocation-load-result-entries)
-   (run-results :initform nil :accessor invocation-run-results)))
+   (run-results :initform nil :accessor invocation-run-results)
+   (run-context-test-count :initform 0 :accessor invocation-run-context-test-count)
+   (plan-mismatch :initform nil :accessor invocation-plan-mismatch-p)
+   (summary-failures :initform nil :accessor invocation-summary-failures)))
 
 (defvar *report-invocation* nil)
+(defvar *check-run-plans* t)
+(defvar *load-plan-files* nil)
+
+(defmethod (setf rove/core/stats:stats-plan) :around (count (reporter reporter))
+  (if (and *load-plan-files*
+           *report-invocation*
+           (eq reporter (invocation-load-stats *report-invocation*))
+           (not (member (or *load-pathname* *compile-file-pathname*)
+                        *load-plan-files* :test #'equal)))
+      count
+      (call-next-method)))
 
 (defun enclosing-run-invocation ()
   (and *report-invocation*
@@ -97,6 +111,34 @@
                          (reverse (stats-results (invocation-load-stats invocation))))
           (loop for results in (reverse (invocation-run-results invocation))
                 append results)))
+
+(defun note-plan-mismatch (invocation plan actual)
+  (setf (invocation-plan-mismatch-p invocation) t)
+  (push (make-instance 'rove/core/result:failed-test
+                       :name "Plan mismatch" :description nil
+                       :results (list (make-instance 'rove/core/result:failed-assertion
+                                                     :form nil
+                                                     :desc (format nil "Planned ~D tests, ran ~D."
+                                                                   plan actual))))
+        (invocation-summary-failures invocation)))
+
+(defgeneric report-plan-mismatch (reporter plan actual)
+  (:method ((reporter reporter) plan actual)
+    (note-plan-mismatch *report-invocation* plan actual)
+    (format (reporter-stream reporter) "~&ERROR Planned ~D tests, ran ~D.~%" plan actual)))
+
+(defun check-report-plan (reporter actual)
+  (let ((plan (rove/core/stats:stats-plan reporter)))
+    (when (and plan (/= plan actual))
+      (report-plan-mismatch reporter plan actual))))
+
+(defun check-load-plan (invocation file-tests-p)
+  (let ((reporter (invocation-load-stats invocation)))
+    (check-report-plan reporter
+                       (+ (rove/core/stats:context-test-count reporter)
+                          (if file-tests-p
+                              (reduce #'+ (invocation-run-results invocation) :key #'length)
+                              (invocation-run-context-test-count invocation))))))
 
 (defun call-with-report-invocation (invocation function)
   (let ((*report-invocation* nil))
@@ -203,7 +245,13 @@
     (multiple-value-prog1
         (call-with-worker-bindings (worker-default-symbols) function)
       (when *report-invocation*
-        (push (summary-results reporter) (invocation-run-results *report-invocation*))))))
+        (let ((actual (rove/core/stats:context-test-count reporter))
+              (results (summary-results reporter)))
+          (when *check-run-plans*
+            (check-report-plan reporter actual))
+          (when results
+            (incf (invocation-run-context-test-count *report-invocation*) actual))
+          (push results (invocation-run-results *report-invocation*)))))))
 
 (defun use-reporter (style)
   (setf *stats* (make-reporter style)))

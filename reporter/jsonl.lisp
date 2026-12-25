@@ -15,8 +15,7 @@
    (recorded :initform (make-hash-table :test 'eq) :reader recorded)))
 
 (defclass jsonl-invocation (rove/reporter/quiet::quiet-invocation)
-  ((plan-mismatch :initform nil :accessor invocation-plan-mismatch-p)
-   (summary-failures :initform nil :accessor invocation-summary-failures))
+  ()
   (:default-initargs :run-style :jsonl))
 
 (defun make-jsonl-invocation (stream)
@@ -136,15 +135,9 @@
   (when (and plan (/= plan actual))
     (let ((invocation rove/reporter::*report-invocation*))
       (when (typep invocation 'jsonl-invocation)
-        (setf (invocation-plan-mismatch-p invocation) t)
+        (setf (rove/reporter::invocation-plan-mismatch-p invocation) t)
         (unless test
-          (push (make-instance 'rove/core/result:failed-test
-                               :name "Plan mismatch" :description nil
-                               :results (list (make-instance 'rove/core/result:failed-assertion
-                                                             :form nil
-                                                             :desc (format nil "Planned ~D tests, ran ~D."
-                                                                           plan actual))))
-                (invocation-summary-failures invocation)))))
+          (rove/reporter::note-plan-mismatch invocation plan actual))))
     (emit reporter
           (append (failure-fields "plan-mismatch" package test descriptions nil nil nil)
                   (list (cons "planned" plan) (cons "actual" actual))))))
@@ -182,11 +175,14 @@
     (when (typep failure 'rove/core/result:failed)
       (rove/reporter/quiet::report-failure reporter failure))))
 
+(defmethod rove/reporter::report-plan-mismatch ((reporter jsonl-reporter) plan actual)
+  (emit-plan-mismatch reporter nil nil nil plan actual))
+
 (defmethod rove/core/stats:summarize ((reporter jsonl-reporter))
   (when (rove/reporter/quiet::reporter-output reporter)
     (emit-failures reporter)
-    (emit-plan-mismatch reporter nil nil nil (rove/core/stats:stats-plan reporter)
-                        (rove/core/stats:context-test-count reporter))))
+    (unless (rove/reporter::enclosing-run-invocation)
+      (rove/reporter::check-report-plan reporter (rove/core/stats:context-test-count reporter)))))
 
 (defun emit-total (reporter results ok)
   (multiple-value-bind (passed failed skipped)

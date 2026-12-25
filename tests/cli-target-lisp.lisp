@@ -75,3 +75,99 @@
            (declare (ignore output))
            (ok (= 0 status) errors))
          (ok (= 1 (count :one *events*))))))))
+
+(deftest top-level-plan
+  (dolist (input '((5 1) (1 1) (nil 1) (0 1) (1 2) (2 2)))
+    (destructuring-bind (plan count) input
+      (dolist (kind '(:file :owned-file :system :asd :list :list-system))
+        (dolist (reporter (if (member kind '(:file :owned-file :list :list-system))
+                              '("quiet" "spec" "dot" "jsonl")
+                              '("quiet" "spec" "dot" "jsonl" "junit")))
+          (rove/tests/cli-entry::call-with-cli-fixture
+           (lambda (name package source definition)
+             (rove/tests/cli-entry::write-fixture-source
+              source package
+              (with-output-to-string (stream)
+                (when plan (format stream "(plan ~D)~%" plan))
+                (dotimes (index count)
+                  (format stream "(deftest good-~D (ok t))~%" index))))
+             (unless (member kind '(:file :list))
+               (rove/tests/cli-entry::write-fixture-definition definition name)
+               (asdf:load-asd definition))
+             (let* ((target (case kind
+                              ((:system :list-system) name)
+                              (:asd (namestring definition))
+                              (otherwise (namestring source))))
+                    (actual (if (member kind '(:system :asd)) 1 count))
+                    (mismatch-p (and plan (/= plan actual) (not (member kind '(:list :list-system))))))
+               (multiple-value-bind (status output errors)
+                   (apply #'invoke-cli target "-r" reporter "--disable-colors"
+                          (case kind
+                            (:owned-file (list "--system" name))
+                            ((:list :list-system) (list "--list"))))
+                 (ok (= (if mismatch-p 1 0) status)
+                     (format nil "~A ~A plan ~A: ~A ~A" kind reporter plan output errors))
+                 (when mismatch-p
+                   (if (string= reporter "jsonl")
+                       (let ((records (rove/tests/cli-json::read-json-output output)))
+                         (ok (equal '("plan-mismatch" "total")
+                                    (rove/tests/cli-json::record-types records)))
+                         (ok (eql plan (rove/tests/cli-json::field (first records) "planned")))
+                         (ok (eql actual (rove/tests/cli-json::field (first records) "actual")))
+                         (ok (eq :false (rove/tests/cli-json::field (second records) "ok"))))
+                       (ok (search (format nil "planned ~D tests, ran ~D" plan actual)
+                                   (concatenate 'string output errors) :test #'char-equal)))))))))))))
+
+(deftest delegated-top-level-plan
+  (dolist (plan '(1 5))
+    (dolist (by-file '(nil t))
+      (dolist (reporter '("quiet" "spec" "dot" "jsonl" "junit"))
+        (rove/tests/cli-entry::call-with-cli-fixture
+         (lambda (name package source definition)
+           (rove/tests/cli-entry::write-fixture-source
+            source package (format nil "(plan ~D) (deftest good (ok t))" plan))
+           (rove/tests/cli-entry::write-delegating-fixture-definition
+            definition name (concatenate 'string name "/tests") nil)
+           (asdf:load-asd definition)
+           (multiple-value-bind (status output errors)
+               (invoke-cli (if by-file (namestring definition) name)
+                           "-r" reporter "--disable-colors")
+             (ok (= (if (= plan 1) 0 1) status) (concatenate 'string output errors))
+             (when (= plan 5)
+               (if (string= reporter "jsonl")
+                   (let ((records (rove/tests/cli-json::read-json-output output)))
+                     (ok (eql 1 (rove/tests/cli-json::field (first records) "actual"))))
+                   (ok (search "planned 5 tests, ran 1" output :test #'char-equal)))))))))))
+
+(deftest sibling-top-level-plan
+  (dolist (plan '(nil 1 5))
+    (dolist (explicit-p '(nil t))
+      (dolist (reporter '("quiet" "spec" "dot" "jsonl"))
+        (call-with-target-project
+         nil
+         (lambda (system foo bar)
+           (let ((root (asdf:system-source-directory system)))
+             (with-open-file (stream (merge-pathnames "tests/foo.lisp" root)
+                                     :direction :output :if-exists :supersede)
+               (format stream "(defpackage ~S (:use #:cl #:rove))~%(in-package ~S)~%"
+                       (string-upcase foo) (string-upcase foo))
+               (when plan (format stream "(plan ~D)~%" plan))
+               (write-line "(deftest good (ok t))" stream)
+               (unless plan (write-line "(deftest other (ok t))" stream)))
+             (with-open-file (stream (merge-pathnames "tests/bar.lisp" root)
+                                     :direction :output :if-exists :supersede)
+               (format stream "(defpackage ~S (:use #:cl #:rove))~%(in-package ~S)~%"
+                       (string-upcase bar) (string-upcase bar))
+               (format stream "(plan ~D) (deftest good (ok t))~%"
+                       (if (eql plan 1) 5 1)))
+             (uiop:with-current-directory (root)
+               (multiple-value-bind (status output errors)
+                   (apply #'invoke-cli "tests/foo.lisp" "-r" reporter "--disable-colors"
+                          (when explicit-p (list "--system" system)))
+                 (ok (= (if (eql plan 5) 1 0) status) (concatenate 'string output errors))
+                 (when (eql plan 5)
+                   (if (string= reporter "jsonl")
+                       (let ((records (rove/tests/cli-json::read-json-output output)))
+                         (ok (eql 5 (rove/tests/cli-json::field (first records) "planned")))
+                         (ok (eql 1 (rove/tests/cli-json::field (first records) "actual"))))
+                       (ok (search "planned 5 tests, ran 1" output :test #'char-equal)))))))))))))
