@@ -223,8 +223,8 @@ JUnit XML, whatever STYLE prints."))
       (return-from run (values t nil)))
     (multiple-value-bind (passed results info)
         (rove/core/run::call-with-failed-file
-         failed-file list
-         (lambda (remember-reporter)
+         failed-file rerun list
+         (lambda (remember-reporter names)
            (rove/core/run::call-with-run-options
             (lambda (allow-empty-p)
               (call-with-run-bail
@@ -248,7 +248,7 @@ JUnit XML, whatever STYLE prints."))
                            (when junit-file
                              (write-junit-file junit-file results))
                            (values passed results (when empty-p (list :empty-system-p t))))))))))))
-            :rerun rerun :list-tests list :durations durations
+            :names names :list-tests list :durations durations
             :marks (when selecting mark-expr) :shard shard :shards (when selecting shards))))
       (when (or (and *mark-expr* (not *mark-match-found-p*))
                 (getf info :no-mark-match-p))

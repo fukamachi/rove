@@ -65,11 +65,10 @@
     (loop for (milliseconds . label) in (stable-sort entries #'< :key (lambda (entry) (- (car entry))))
           repeat limit collect (cons label (/ milliseconds 1000)))))
 
-(defun call-with-run-options (function &key rerun list-tests durations marks shard shards
+(defun call-with-run-options (function &key names list-tests durations marks shard shards
                                             (label (lambda (name &optional suite) (declare (ignore suite)) name))
                                             (label-key #'rove/reporter/quiet::qualified-name))
-  (let* ((names (read-rerun-file rerun))
-         (empty-rerun-p (and names (zerop (hash-table-count names))))
+  (let* ((empty-rerun-p (and names (zerop (hash-table-count names))))
          (listed (when list-tests (make-hash-table :test 'equal)))
          (timings (when (and (not list-tests) durations (plusp durations))
                     (make-hash-table :test 'eq)))
@@ -121,12 +120,14 @@
 (defun no-run-results-p (results failed-p allow-empty-p)
   (and (null results) (not failed-p) (not allow-empty-p)))
 
-(defun call-with-failed-file (path list-tests function)
-  (let ((completed nil)
+(defun call-with-failed-file (path rerun list-tests function)
+  (let ((names (read-rerun-file rerun))
+        (completed nil)
         (reporter nil))
+    (write-failed-file path 2 nil nil nil)
     (unwind-protect
          (multiple-value-bind (passed results info)
-             (funcall function (lambda (run-reporter) (setf reporter run-reporter)))
+             (funcall function (lambda (run-reporter) (setf reporter run-reporter)) names)
            (setf completed t)
            (when path
              (let* ((summary (rove/reporter::summary-results reporter))
