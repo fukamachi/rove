@@ -77,8 +77,12 @@
        (let ((before-a (uiop:getenv "ROVE_TEST_OP_A"))
              (before-b (uiop:getenv "ROVE_TEST_OP_B")))
          (run-events a b)
-         (ok (equal (or before-a "") (uiop:getenv "ROVE_TEST_OP_A")))
-         (ok (equal (or before-b "") (uiop:getenv "ROVE_TEST_OP_B"))))
+         (ok (equal #+(and sbcl unix) before-a
+                    #-(and sbcl unix) (or before-a "")
+                    (uiop:getenv "ROVE_TEST_OP_A")))
+         (ok (equal #+(and sbcl unix) before-b
+                    #-(and sbcl unix) (or before-b "")
+                    (uiop:getenv "ROVE_TEST_OP_B"))))
        (with-local-envs '(("ROVE_TEST_OP_A" . "before") ("ROVE_TEST_OP_B" . ""))
          (let ((a-events (run-events a))
                (b-events (run-events b))

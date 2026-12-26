@@ -85,7 +85,9 @@
        (let ((bytes (fixture-bytes file)))
          (rove:ok (equalp bytes (sb-ext:string-to-octets (fixture-source package after)
                                                         :external-format :utf-8)))
-         (asdf:load-system system :force t)
+         (rove/core/suite/file::call-with-fresh-asdf-cache
+          (lambda () (asdf:load-system system :force t))
+          :override-forcing t)
          (rove:ok (run-fixture system :update t))
          (rove:ok (run-fixture system))
          (rove:ok (equalp bytes (fixture-bytes file))))))))

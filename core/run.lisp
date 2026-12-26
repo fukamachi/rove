@@ -338,11 +338,18 @@
          (progn
            (dolist (entry env)
              (destructuring-bind (key . value) entry
-               (push (cons key (or (uiop:getenv key) "")) before-env)
-               (setf (uiop:getenv key) value)))
+               (let ((before (uiop:getenv key)))
+                 (setf (uiop:getenv key) value)
+                 (push (cons key before) before-env))))
            (funcall function))
       (dolist (entry before-env)
-        (setf (uiop:getenv (car entry)) (cdr entry))))))
+        (destructuring-bind (key . value) entry
+          #+(and sbcl unix)
+          (if value
+              (setf (uiop:getenv key) value)
+              (uiop:symbol-call :sb-posix :unsetenv key))
+          #-(and sbcl unix)
+          (setf (uiop:getenv key) (or value "")))))))
 
 (defstruct target-selection
   env
