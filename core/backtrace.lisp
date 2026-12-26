@@ -7,7 +7,10 @@
   (let ((frames nil)
         (index 0)
         (*print-readably* nil)
-        (*print-circle* t))
+        (*print-circle* t)
+        ;; A frame can hold arguments of any size.
+        (*print-length* 10)
+        (*print-level* 4))
     (sb-debug:map-backtrace
      (lambda (frame)
        (push (with-output-to-string (stream)
