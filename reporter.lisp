@@ -34,7 +34,9 @@
 
 (defclass reporter (stats)
   ((stream :initarg :stream
-           :accessor reporter-stream)))
+           :accessor reporter-stream)
+   (load-plan-package :initform nil :accessor reporter-load-plan-package)
+   (suite-selections :initform (make-hash-table :test 'eq) :reader reporter-suite-selections)))
 
 (defclass report-invocation ()
   ((load-stats :initarg :load-stats :reader invocation-load-stats)
@@ -57,7 +59,10 @@
            (not (member (or *load-pathname* *compile-file-pathname*)
                         *load-plan-files* :test #'equal)))
       count
-      (call-next-method)))
+      (progn
+        (setf (reporter-load-plan-package reporter)
+              (when (or *load-pathname* *compile-file-pathname*) *package*))
+        (call-next-method))))
 
 (defun enclosing-run-invocation ()
   (and *report-invocation*
@@ -88,12 +93,18 @@
   (and (typep result 'test)
        (eq (test-kind result) :plan-mismatch)))
 
+(defclass plan-mismatch-test (rove/core/result:failed-test)
+  ((planned :initarg :planned :reader plan-mismatch-planned)
+   (actual :initarg :actual :reader plan-mismatch-actual)))
+
 (defun make-plan-failure (plan actual &optional name)
   (let ((label (if name (format nil "Plan mismatch (~A)" name) "Plan mismatch"))
         (assertion (make-instance 'rove/core/result:failed-assertion
                                   :form nil
                                   :desc (format nil "Planned ~D tests, ran ~D." plan actual))))
-    (make-instance 'rove/core/result:failed-test
+    (make-instance 'plan-mismatch-test
+                   :planned plan
+                   :actual actual
                    :name label
                    :description (when name label)
                    :kind :plan-mismatch
@@ -149,10 +160,38 @@
     (note-plan-mismatch *report-invocation* plan actual)
     (format (reporter-stream reporter) "~&ERROR Planned ~D tests, ran ~D.~%" plan actual)))
 
+(defmethod rove/core/stats:stats-plan :around ((reporter reporter))
+  (let* ((plan (call-next-method))
+         (package (reporter-load-plan-package reporter))
+         (suite (when (and plan package) (rove/core/suite/package:find-suite package))))
+    (if suite
+        (multiple-value-bind (selected selected-p)
+            (gethash suite (reporter-suite-selections reporter))
+          (when (or (not (or selected-p
+                             (and *report-invocation*
+                                  (eq reporter (invocation-load-stats *report-invocation*)))))
+                    (subsetp (rove/core/suite/package:suite-tests suite) selected))
+            plan))
+        plan)))
+
+(defmethod rove/core/stats:initialize :after ((reporter reporter))
+  (setf (reporter-load-plan-package reporter) nil)
+  (clrhash (reporter-suite-selections reporter)))
+
 (defun check-report-plan (reporter actual)
   (let ((plan (rove/core/stats:stats-plan reporter)))
     (when (and plan (/= plan actual))
       (report-plan-mismatch reporter plan actual))))
+
+(defmethod rove/core/suite/package::note-suite-selection ((reporter reporter) suite tests)
+  (flet ((note (reporter)
+           (let ((selections (reporter-suite-selections reporter)))
+             (setf (gethash suite selections)
+                   (union tests (gethash suite selections))))))
+    (note reporter)
+    (let ((invocation (enclosing-run-invocation)))
+      (when invocation
+        (note (invocation-load-stats invocation))))))
 
 (defun check-load-plan (invocation file-tests-p)
   (let ((reporter (invocation-load-stats invocation)))

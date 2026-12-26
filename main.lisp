@@ -145,7 +145,8 @@ JUnit XML, whatever STYLE prints."))
                              (lambda ()
                                (call-with-suite-hooks
                                 suite
-                                (lambda () (call-with-suite-test-hooks suite #'run-body)))))
+                                (lambda () (call-with-suite-test-hooks suite #'run-body))
+                                :tests (list test-name))))
                             (run-body))))
             (let ((passed (rove/core/stats::finalize-results
                            *stats* (lambda () (finish-snapshots *stats*)))))
@@ -159,21 +160,51 @@ JUnit XML, whatever STYLE prints."))
                      (summarize *stats*)))
               (values passed result))))))))
 
-(defun run-test-group (tests)
+(defstruct individual-suite-plan
+  tests
+  (stats (make-instance 'rove/core/stats:stats))
+  (actual 0))
+
+(defun run-test-group (tests plans)
   (loop while tests
      for suite = (caar tests)
      do (cond
           ((null suite)
            (let ((*test-filter* nil))
-             (funcall (cdr (pop tests)))))
+             (funcall (third (pop tests)))))
           ((deftest-withheld-p)
            (return))
           (t
-           (call-with-suite-hooks
-            suite
-            (lambda ()
-              (loop while (and tests (eq suite (caar tests)) (not (deftest-withheld-p)))
-                    do (call-with-suite-test-hooks suite (cdr (pop tests))))))))))
+           (let ((plan (gethash suite plans))
+                 (before (rove/core/stats:context-test-count *stats*)))
+             (call-with-suite-hooks
+              suite
+              (lambda ()
+                (loop while (and tests (eq suite (caar tests)) (not (deftest-withheld-p)))
+                      do (call-with-suite-test-hooks suite (third (pop tests)))))
+              :tests (individual-suite-plan-tests plan)
+              :plan-context (individual-suite-plan-stats plan))
+             (incf (individual-suite-plan-actual plan)
+                   (- (rove/core/stats:context-test-count *stats*) before)))))))
+
+(defun individual-suite-plans (tests)
+  (let ((plans (make-hash-table :test 'eq)))
+    (loop for (suite name) in tests
+          when suite
+            do (let ((plan (or (gethash suite plans)
+                               (setf (gethash suite plans) (make-individual-suite-plan)))))
+                 (push name (individual-suite-plan-tests plan))))
+    plans))
+
+(defun check-individual-suite-plans (tests plans)
+  (dolist (suite (remove-duplicates (mapcar #'car tests) :from-end t))
+    (when suite
+      (let* ((plan (gethash suite plans))
+             (expected (rove/core/stats:stats-plan (individual-suite-plan-stats plan)))
+             (actual (individual-suite-plan-actual plan)))
+        (when (and expected (/= expected actual))
+          (rove/core/stats:record *stats*
+                                  (rove/reporter::make-plan-failure expected actual (suite-name suite))))))))
 
 (defmethod run-tests (test-names &key (style :spec))
   (when *collect-test-suites*
@@ -184,16 +215,18 @@ JUnit XML, whatever STYLE prints."))
                       for test = (ensure-test name)
                       when (and (null *target-test-filter*)
                                 (or (null filter) (funcall filter name)))
-                      collect (cons (unless nested (find-test-suite name)) test))))
+                      collect (list (unless nested (find-test-suite name)) name test)))
+         (plans (individual-suite-plans tests)))
     (with-reporter style
       (call-with-suite
        (lambda ()
          (map-system-groups
           (lambda (system group)
-            (cond ((null system) (run-test-group group))
+            (cond ((null system) (run-test-group group plans))
                   ((not (deftest-withheld-p))
-                   (call-with-system-hooks system (lambda () (run-test-group group))))))
-          tests (lambda (entry) (suite-hook-system (car entry)))))))))
+                   (call-with-system-hooks system (lambda () (run-test-group group plans))))))
+          tests (lambda (entry) (suite-hook-system (car entry))))
+         (check-individual-suite-plans tests plans))))))
 
 (defgeneric run-suite (suite &key style)
   (:method (suite &key (style :spec))

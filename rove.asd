@@ -32,6 +32,7 @@
                "rove/tests/hidden-test-package"
                "rove/tests/summary"
                "rove/tests/suite-plan-mismatch"
+               "rove/tests/partial-selection-plan"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
                "rove/tests/run-test-total"
