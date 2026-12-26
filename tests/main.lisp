@@ -75,6 +75,7 @@
   (assert (rove:run :rove/tests/model))
   (assert (rove:run :rove/tests/marks))
   (assert (rove:run :rove/tests/no-suite-warning))
+  (assert (rove:run :rove/tests/deleted-deftests))
   (assert (rove:run :rove/tests/two-packages-in-file))
   (assert (rove:run :rove/tests/hidden-test-package))
   (assert (rove:run :rove/tests/summary))
