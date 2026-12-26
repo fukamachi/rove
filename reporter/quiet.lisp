@@ -304,10 +304,19 @@
             (namestring (quiet-output-log-path output)))
     (finish-output stream)))
 
-(defmethod rove/core/stats:summarize ((reporter quiet-reporter))
+(defun summarize-failures (reporter)
   (let ((failures (rove/core/result:failed-tests reporter)))
     (dolist (failure failures)
       (report-failure reporter failure))
+    failures))
+
+(defun summarize-single-test (reporter passed top-level-p)
+  (summarize-failures reporter)
+  (when (and top-level-p (not (shared-output-p reporter)))
+    (print-total reporter (if passed 1 0) (if passed 0 1) 0)))
+
+(defmethod rove/core/stats:summarize ((reporter quiet-reporter))
+  (let ((failures (summarize-failures reporter)))
     (unless (shared-output-p reporter)
       (print-total reporter (length (rove/core/result:passed-tests reporter)) (length failures)
                    (length (rove/core/result:pending-tests reporter))))))

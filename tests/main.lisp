@@ -82,6 +82,7 @@
   (assert (rove:run :rove/tests/suite-plan-mismatch))
   (assert (rove:run :rove/tests/summary-deftest-names))
   (assert (rove:run :rove/tests/quiet-reporter))
+  (assert (rove:run :rove/tests/run-test-total))
   #+sbcl
   (assert (rove:run :rove/tests/thread-output))
   (assert (rove:run :rove/tests/print-case))
