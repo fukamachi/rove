@@ -41,6 +41,7 @@
                "rove/tests/cli-target"
                "rove/tests/cli-target-lisp"
                "rove/tests/cli-target-multiple"
+               "rove/tests/cli-test-op-options"
                "rove/tests/cli-bare-system-target"
                "rove/tests/cli-rerun"
                "rove/tests/rerun-after-quit"

@@ -36,6 +36,11 @@ report and one exit code. For example, `my-app/tests/bar my-app/tests/foo::one`
 selects the whole bar package and the `one` deftest from foo. Each selected
 deftest runs once, even if several targets match it.
 
+When a test-op calls `rove:run`, Rove uses its `:marks` and `:env` options
+for the tests that the call selects. The first call or target that selects a
+deftest sets its environment. Other options of the call have no effect in a
+run with several targets.
+
 By default, Rove runs systems alphabetically by ASDF system name and keeps
 each system's usual order of suites (groups of tests). Directly selected packages outside those systems run afterward,
 in alphabetical order by package name.
