@@ -67,6 +67,8 @@ Rove runs `setup` once before testing the package. Use it to open a database
 connection or create a temporary directory. For setup before each test, see
 [defhook](#defhook-name-mode-body-body).
 
+Rove checks a plan in `setup` only if the selection includes all tests in the suite.
+
 ```common-lisp
 (setup
   (ensure-directories-exist *tmp-directory*))

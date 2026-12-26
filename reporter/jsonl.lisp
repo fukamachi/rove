@@ -150,6 +150,11 @@
     (when (or (typep failure 'rove/core/result:test) (not seen-p))
       (setf (gethash failure seen) t)
       (etypecase failure
+        (rove/reporter::plan-mismatch-test
+         (unless seen-p
+           (emit-plan-mismatch reporter package test descriptions
+                               (rove/reporter::plan-mismatch-planned failure)
+                               (rove/reporter::plan-mismatch-actual failure) t)))
         (rove/core/result:assertion
          (emit-assertion reporter failure package test descriptions (cdr entry)))
         (rove/core/result:test

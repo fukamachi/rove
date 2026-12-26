@@ -316,9 +316,16 @@
                                     (assertion-args assertion)
                                     (assertion-values assertion))))))
 
+(defvar *plan-context-override* nil)
+
 (defun plan (count)
   (check-type count integer)
-  (setf (stats-plan (stats-context *stats*)) count))
+  (let ((context (stats-context *stats*)))
+    (when (eq context (car *plan-context-override*))
+      (setf context (cdr *plan-context-override*)))
+    (when context
+      (setf (stats-plan context) count))
+    count))
 
 (defgeneric test-begin (stats description &optional count)
   (:method (stats description &optional count)
