@@ -29,6 +29,7 @@
                "rove/tests/two-packages-in-file"
                "rove/tests/hidden-test-package"
                "rove/tests/summary"
+               "rove/tests/suite-plan-mismatch"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
                "rove/tests/thread-output"

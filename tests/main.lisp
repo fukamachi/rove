@@ -75,6 +75,7 @@
   (assert (rove:run :rove/tests/two-packages-in-file))
   (assert (rove:run :rove/tests/hidden-test-package))
   (assert (rove:run :rove/tests/summary))
+  (assert (rove:run :rove/tests/suite-plan-mismatch))
   (assert (rove:run :rove/tests/summary-deftest-names))
   (assert (rove:run :rove/tests/quiet-reporter))
   #+sbcl

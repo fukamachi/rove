@@ -130,12 +130,12 @@
                         (cons "values" (or captures #())))
                   (when reason (list (cons "condition" (condition-fields reason))))))))
 
-(defun emit-plan-mismatch (reporter package test descriptions plan actual)
+(defun emit-plan-mismatch (reporter package test descriptions plan actual &optional group-p)
   (when (and plan (/= plan actual))
     (let ((invocation rove/reporter::*report-invocation*))
       (when (typep invocation 'jsonl-invocation)
         (setf (rove/reporter::invocation-plan-mismatch-p invocation) t)
-        (unless test
+        (unless (or test group-p)
           (rove/reporter::note-plan-mismatch invocation plan actual))))
     (emit reporter
           (append (failure-fields "plan-mismatch" package test descriptions nil nil nil)
@@ -166,7 +166,8 @@
            (dolist (child (rove/core/result:failed-tests failure))
              (emit-failure reporter child package test descriptions))
            (unless seen-p
-             (emit-plan-mismatch reporter package test descriptions plan actual))))))))
+             (emit-plan-mismatch reporter package test descriptions plan actual
+                                 (rove/reporter::group-result-p failure)))))))))
 
 (defmethod rove/reporter/quiet::report-failure ((reporter jsonl-reporter) failure)
   (emit-failure reporter failure nil nil nil))
@@ -190,6 +191,7 @@
       (rove/reporter/quiet::result-counts
        (remove-if-not (lambda (result)
                         (or (typep result 'rove/core/result:pending)
+                            (rove/reporter::plan-failure-p result)
                             (and (typep result 'rove/core/result:test)
                                  (rove/core/result:test-definition result))))
                       results))

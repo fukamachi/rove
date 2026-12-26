@@ -183,6 +183,8 @@
    (plan :initarg :plan
          :initform nil
          :reader test-plan)
+   (plan-failure :initform nil
+                 :accessor test-plan-failure)
    (duration :initarg :duration
              :initform 0
              :reader test-duration)
@@ -227,3 +229,6 @@
 
 (defclass passed-test (test passed) ())
 (defclass failed-test (test failed) ())
+
+(defmethod passedp ((object failed-test))
+  nil)

@@ -84,10 +84,36 @@
           (failed-tests test)
           (pending-tests test)))
 
+(defun plan-failure-p (result)
+  (and (typep result 'test)
+       (eq (test-kind result) :plan-mismatch)))
+
+(defun make-plan-failure (plan actual &optional name)
+  (let ((label (if name (format nil "Plan mismatch (~A)" name) "Plan mismatch"))
+        (assertion (make-instance 'rove/core/result:failed-assertion
+                                  :form nil
+                                  :desc (format nil "Planned ~D tests, ran ~D." plan actual))))
+    (make-instance 'rove/core/result:failed-test
+                   :name label
+                   :description (when name label)
+                   :kind :plan-mismatch
+                   :results (list assertion)
+                   :failed (list assertion))))
+
+(defun group-plan-failure (group)
+  (let ((plan (rove/core/result::test-plan group))
+        (actual (length (rove/core/result:test-results group))))
+    (when (and plan (/= plan actual))
+      (or (rove/core/result::test-plan-failure group)
+          (setf (rove/core/result::test-plan-failure group)
+                (make-plan-failure plan actual (rove/core/result:test-name group)))))))
+
 (defun open-groups (results)
   (loop for object in results
         if (group-result-p object)
-          append (open-groups (inner-results object))
+          append (append (open-groups (inner-results object))
+                         (let ((failure (group-plan-failure object)))
+                           (when failure (list failure))))
         else
           collect object))
 
@@ -102,6 +128,7 @@
                            collect result))))
     (if (and (typep (first results) 'test)
              (not (test-definition (first results)))
+             (not (group-result-p (first results)))
              (null (rest results)))
         (open-groups (inner-results (first results)))
         (open-groups results))))
@@ -114,12 +141,7 @@
 
 (defun note-plan-mismatch (invocation plan actual)
   (setf (invocation-plan-mismatch-p invocation) t)
-  (push (make-instance 'rove/core/result:failed-test
-                       :name "Plan mismatch" :description nil
-                       :results (list (make-instance 'rove/core/result:failed-assertion
-                                                     :form nil
-                                                     :desc (format nil "Planned ~D tests, ran ~D."
-                                                                   plan actual))))
+  (push (make-plan-failure plan actual)
         (invocation-summary-failures invocation)))
 
 (defgeneric report-plan-mismatch (reporter plan actual)
@@ -137,7 +159,9 @@
     (check-report-plan reporter
                        (+ (rove/core/stats:context-test-count reporter)
                           (if file-tests-p
-                              (reduce #'+ (invocation-run-results invocation) :key #'length)
+                              (reduce #'+ (invocation-run-results invocation)
+                                      :key (lambda (results)
+                                             (count-if-not #'plan-failure-p results)))
                               (invocation-run-context-test-count invocation))))))
 
 (defun call-with-report-invocation (invocation function)
