@@ -228,15 +228,19 @@ Example: rove my-app/tests::example-test")
                (values component (asdf:component-system component))))))))
 
 (defun run-lisp-suites (packages &optional system)
-  (let ((suites (loop for package in (rove/core/suite:shuffle-for-run packages)
-                      for suite = (rove:find-suite package)
-                      when (and suite (rove:suite-tests suite))
-                        collect suite)))
-    (if (some (lambda (suite) (rove/core/suite/system:suite-hook-system suite system)) suites)
+  (let* ((suites (loop for package in (rove/core/suite:shuffle-for-run packages)
+                       for suite = (rove:find-suite package)
+                       when (and suite (rove:suite-tests suite))
+                         collect suite))
+         (hook-system (some (lambda (suite) (rove/core/suite/system:suite-hook-system suite system))
+                            suites)))
+    (if hook-system
         (rove:with-reporter rove:*default-reporter*
           (rove/core/snapshot:begin-snapshot-run rove/core/stats:*stats*)
           (rove/core/suite::call-with-suite
-           (lambda () (rove/core/suite::run-package-suites suites system))))
+           (lambda ()
+             (rove/core/stats:with-context (context :name hook-system :kind :system)
+               (rove/core/suite::run-package-suites suites system)))))
         (dolist (suite suites)
           (rove:run-suite suite :style rove:*default-reporter*)))))
 

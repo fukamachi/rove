@@ -47,7 +47,8 @@
   (:import-from #:rove/misc/color
                 #:*enable-colors*)
   (:import-from #:rove/reporter/spec
-                #:spec-reporter)
+                #:spec-reporter
+                #:root-plan-mismatch-p)
   (:import-from #:rove/reporter/dot)
   (:import-from #:rove/reporter/quiet)
   (:import-from #:rove/reporter/jsonl)
@@ -142,7 +143,9 @@ JUnit XML, whatever STYLE prints."))
                             (run-body))))
             (let ((passed (rove/core/stats::finalize-results
                            *stats* (lambda () (finish-snapshots *stats*)))))
-              (when (some #'snapshot-failure-p (stats-results *stats*))
+              (when (or (some #'snapshot-failure-p (stats-results *stats*))
+                        (and (typep *stats* 'spec-reporter)
+                             (root-plan-mismatch-p *stats*)))
                 (summarize *stats*))
               (values passed result))))))))
 

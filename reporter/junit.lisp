@@ -110,7 +110,10 @@
                    (test
                     (case (test-kind object)
                       ((:system :suite)
-                       (walk (children object) (test-name object) (test-kind object)))
+                       (walk (children object) (test-name object) (test-kind object))
+                       (let ((failure (rove/reporter::group-plan-failure object)))
+                         (when failure
+                           (push (cons (test-name object) failure) testcases))))
                       (:deftest
                        (push (cons (test-classname object classname) object) testcases))
                       (otherwise

@@ -79,7 +79,9 @@
          (test-count (context-test-count context)))
     (when description
       (decf (stream-indent-level stream) 2))
-    (when (and (stats-plan context)
+    (when (and (not (member (rove/core/stats::stats-kind context) '(:suite :system)))
+               (not (eq context reporter))
+               (stats-plan context)
                (/= (stats-plan context) test-count))
       (princ
         (color-text :red
@@ -103,11 +105,21 @@
             name))
       (assertion-description object)))
 
+(defun root-plan-mismatch-p (reporter)
+  (let ((plan (stats-plan reporter)))
+    (and plan
+         (not (rove/reporter::enclosing-run-invocation))
+         (/= plan (context-test-count reporter)))))
+
 (defmethod summarize ((reporter spec-reporter))
   (let ((stream (reporter-stream reporter))
         (passed (passed-tests reporter))
         (failed (failed-tests reporter))
         (pending (pending-tests reporter)))
+    (when (root-plan-mismatch-p reporter)
+      (push (rove/reporter::make-plan-failure (stats-plan reporter)
+                                             (context-test-count reporter))
+            failed))
     (format-failure-tests stream passed failed pending)
 
     (format stream "~2&Summary:~%")
