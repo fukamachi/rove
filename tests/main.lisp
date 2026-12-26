@@ -108,6 +108,8 @@
   (assert (rove:run :rove/tests/github-annotations))
   (assert (rove:run :rove/tests/broken-condition-report))
   (assert (rove:run :rove/tests/teardown-body-error))
+  #+sbcl
+  (assert (rove:run :rove/tests/backtrace))
   (assert (rove:run :rove/tests/agent-default-reporter))
   (assert (rove:run :rove/tests/rove-ros-exit-codes))
   (assert (rove:run :rove/tests/rove-command))
