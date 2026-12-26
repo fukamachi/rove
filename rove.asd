@@ -44,6 +44,7 @@
                "rove/tests/cli-select"
                "rove/tests/cli-target"
                "rove/tests/cli-target-lisp"
+               "rove/tests/unlisted-test-file"
                "rove/tests/cli-target-multiple"
                "rove/tests/cli-test-op-options"
                "rove/tests/cli-bare-system-target"

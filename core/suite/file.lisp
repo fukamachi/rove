@@ -274,6 +274,43 @@ package-inferred system."
          when (and source (equal definition (probe-file source)))
            append (matching-source-components path system))))
 
+(defun file-defpackage (path)
+  (with-standard-io-syntax
+    (let ((*read-eval* nil))
+      (handler-case
+          (asdf/package-inferred-system::file-defpackage-form path)
+        (reader-error () nil)
+        (package-error () nil)))))
+
+(defun file-package-dependencies (path)
+  (let ((form (file-defpackage path)))
+    (when form
+      (asdf/package-inferred-system::package-dependencies
+       (list* (first form) (second form)
+              (remove-if-not
+               (lambda (option)
+                 (member (first option)
+                         '(:use :mix :reexport :use-reexport :mix-reexport
+                           :import-from :shadowing-import-from)))
+               (cddr form)))))))
+
+(defun load-inferred-file-dependencies (path system)
+  (when (and (typep system 'asdf:package-inferred-system)
+             (uiop:subpathp (truename path) (asdf:system-source-directory system)))
+    (let ((inferred-p nil))
+      (dolist (package (file-package-dependencies path))
+        (let ((dependency (asdf/package-inferred-system::package-name-system package)))
+          (when (and (stringp dependency)
+                     (equal (asdf:primary-system-name dependency)
+                            (asdf:component-name system)))
+            (cond ((find-package package)
+                   (when (asdf:registered-system dependency)
+                     (setf inferred-p t)))
+                  ((asdf:find-system dependency nil)
+                   (asdf:load-system dependency)
+                   (setf inferred-p t))))))
+      inferred-p)))
+
 (defvar *file-package*
   (make-hash-table :test 'equal))
 
