@@ -12,7 +12,7 @@
 
 (defun run-test-returns-the-body-result ()
   (let ((expected 42)
-        (actual (rove:run-test 'example-test)))
+        (actual (nth-value 1 (rove:run-test 'example-test :style :none))))
     (assert (equal expected actual))))
 
 (rove:deftest test-failing-with-all-failures
@@ -54,6 +54,9 @@
 
 (defun run-all-tests ()
   (testing-returns-the-body-result)
+  (run-test-returns-the-body-result)
+  (assert (rove:run :rove/tests/atom-and-env))
+  (assert (rove:run :rove/tests/literal-expectations))
   (system-packages-finds-a-package-recorded-under-its-fasl)
   (assert (rove:run :rove/tests/current-behavior))
   (assert (rove:run :rove/tests/run-test-hooks))
