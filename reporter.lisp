@@ -260,6 +260,30 @@
         (funcall function)
         (call-with-worker-bindings symbols function))))
 
+(defgeneric summarize-interrupted (reporter)
+  (:method (reporter)
+    (declare (ignore reporter))))
+
+(defun call-with-interrupted-report (reporter function)
+  (let* ((previous-note rove/core/suite/package::*note-each-teardown-error*)
+         (teardown-error nil)
+         (escaping-error nil)
+         (completed nil)
+         (rove/core/suite/package::*note-each-teardown-error*
+           (lambda (condition)
+             (when (eq *stats* reporter)
+               (setf teardown-error condition))
+             (when previous-note
+               (funcall previous-note condition)))))
+    (unwind-protect
+         (handler-bind ((error (lambda (condition)
+                                 (setf escaping-error condition))))
+           (multiple-value-prog1 (funcall function)
+             (setf completed t)))
+      (when (and (not completed) teardown-error (eq teardown-error escaping-error)
+                 (failed-tests reporter))
+        (summarize-interrupted reporter)))))
+
 (defgeneric invoke-reporter (reporter function))
 
 (defmethod invoke-reporter (reporter function)
@@ -267,9 +291,12 @@
         (*stats* reporter)
         (*worker-bindings* (acons '*stats* `',reporter (reporter-worker-bindings reporter))))
     (multiple-value-prog1
-        (unwind-protect
-             (call-with-worker-bindings (worker-default-symbols) function)
-          (rove/core/stats::close-thread-results reporter))
+        (call-with-interrupted-report
+         reporter
+         (lambda ()
+           (unwind-protect
+                (call-with-worker-bindings (worker-default-symbols) function)
+             (rove/core/stats::close-thread-results reporter))))
       (when *report-invocation*
         (let ((actual (rove/core/stats:context-test-count reporter))
               (results (summary-results reporter)))

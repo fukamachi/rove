@@ -57,6 +57,7 @@
                "rove/tests/run-logic-in-core"
                "rove/tests/github-annotations"
                "rove/tests/broken-condition-report"
+               "rove/tests/teardown-body-error"
                "rove/tests/agent-default-reporter"
                "rove/tests/rove-ros-exit-codes"
                "rove/tests/rove-command"

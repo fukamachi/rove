@@ -60,7 +60,8 @@
           (princ description stream))
         (princ description stream))))
 
-(defun format-failure-tests (stream passed-tests failed-tests pending-tests)
+(defun format-failure-tests (stream passed-tests failed-tests pending-tests
+                             &key printed-assertions)
   (fresh-line stream)
   (write-char #\Newline stream)
   (let ((stream (make-indent-stream stream)))
@@ -94,6 +95,7 @@
                     (*print-assertion* :captures))
                 (loop for i from 0
                       for f in failed-tests
+                      for printed-p = (and printed-assertions (gethash f printed-assertions))
                       do (fresh-line stream)
                          (write-char #\Newline stream)
                          (princ
@@ -109,12 +111,13 @@
                                                                (princ "   › " s))
                                                              (princ label s)
                                                              (fresh-line s)))
-                                                  (assertion-description f))))
+                                                  (if printed-p "" (assertion-description f)))))
                           stream)
                          (when (assertion-labels f)
                            (with-indent (stream (+ (length (write-to-string i)) 2))
                              (fresh-line stream)
-                             (print-failure-description stream f)
+                             (unless printed-p
+                               (print-failure-description stream f))
                              (with-indent (stream +4)
                                (print-source-location stream f
                                                       :type
