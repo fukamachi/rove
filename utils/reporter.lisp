@@ -60,6 +60,75 @@
           (princ description stream))
         (princ description stream))))
 
+(defun collect-failed-assertions (failed-tests)
+  (labels ((assertions (object)
+             (typecase object
+               (failed-assertion (list object))
+               (failed-test
+                (apply #'append
+                       (mapcar #'assertions (failed-tests object)))))))
+    (loop for test in failed-tests
+          append (assertions test))))
+
+(defun print-failed-assertion (stream f i printed-p)
+  (fresh-line stream)
+  (write-char #\Newline stream)
+  (princ
+   (color-text :white
+               (format nil "~A) ~A"
+                       i
+                       (if (assertion-labels f)
+                           (with-output-to-string (s)
+                             (loop for i from 0
+                                   for (label . rest) on (assertion-labels f)
+                                   do (princ (make-string (* i 2) :initial-element #\Space) s)
+                                      (when (< 0 i)
+                                        (princ "   › " s))
+                                      (princ label s)
+                                      (fresh-line s)))
+                           (if printed-p "" (assertion-description f)))))
+   stream)
+  (when (assertion-labels f)
+    (with-indent (stream (+ (length (write-to-string i)) 2))
+      (fresh-line stream)
+      (unless printed-p
+        (print-failure-description stream f))
+      (with-indent (stream +4)
+        (print-source-location stream f
+                               :type
+                               (if (and (uiop:getenv "GITHUB_ACTIONS")
+                                        (uiop:getenvp "GITHUB_WORKSPACE"))
+                                   :github
+                                   :file)))))
+  (fresh-line stream)
+  (with-indent (stream (+ (length (write-to-string i)) 2))
+    (when (assertion-reason f)
+      (princ
+       (color-text :red
+                   (format nil "~A: ~A"
+                           (type-of (assertion-reason f))
+                           (safe-print-to-string (assertion-reason f))))
+       stream)
+      (fresh-line stream))
+    (with-indent (stream +2)
+      (when (assertion-diff f)
+        (princ (color-text :yellow (assertion-diff f)) stream)
+        (fresh-line stream))
+      (princ
+       (color-text :gray (prin1-to-string f))
+       stream)
+      (fresh-line stream)
+      (when (assertion-stacks f)
+        (write-char #\Newline stream)
+        (let ((*print-circle* nil))
+          (ignore-errors
+           (loop repeat 15
+                 for stack in (assertion-stacks f)
+                 for text = #+sbcl stack
+                            #-sbcl (present-object stack nil)
+                 do (princ (color-text :gray text) stream)
+                    (fresh-line stream))))))))
+
 (defun format-failure-tests (stream passed-tests failed-tests pending-tests
                              &key printed-assertions)
   (fresh-line stream)
@@ -81,78 +150,13 @@
                                  (length failed-tests)
                                  test-count))
              stream)
-            (let ((failed-tests
-                    (labels ((assertions (object)
-                               (typecase object
-                                 (failed-assertion (list object))
-                                 (failed-test
-                                  (apply #'append
-                                         (mapcar #'assertions
-                                                 (failed-tests object)))))))
-                      (loop for test in failed-tests
-                            append (assertions test)))))
+            (let ((failed-assertions (collect-failed-assertions failed-tests)))
               (let ((*print-circle* t)
                     (*print-assertion* :captures))
                 (loop for i from 0
-                      for f in failed-tests
+                      for f in failed-assertions
                       for printed-p = (and printed-assertions (gethash f printed-assertions))
-                      do (fresh-line stream)
-                         (write-char #\Newline stream)
-                         (princ
-                          (color-text :white
-                                      (format nil "~A) ~A"
-                                              i
-                                              (if (assertion-labels f)
-                                                  (with-output-to-string (s)
-                                                    (loop for i from 0
-                                                          for (label . rest) on (assertion-labels f)
-                                                          do (princ (make-string (* i 2) :initial-element #\Space) s)
-                                                             (when (< 0 i)
-                                                               (princ "   › " s))
-                                                             (princ label s)
-                                                             (fresh-line s)))
-                                                  (if printed-p "" (assertion-description f)))))
-                          stream)
-                         (when (assertion-labels f)
-                           (with-indent (stream (+ (length (write-to-string i)) 2))
-                             (fresh-line stream)
-                             (unless printed-p
-                               (print-failure-description stream f))
-                             (with-indent (stream +4)
-                               (print-source-location stream f
-                                                      :type
-                                                      (if (and (uiop:getenv "GITHUB_ACTIONS")
-                                                               (uiop:getenvp "GITHUB_WORKSPACE"))
-                                                          :github
-                                                          :file)))))
-                         (fresh-line stream)
-                         (with-indent (stream (+ (length (write-to-string i)) 2))
-                           (when (assertion-reason f)
-                             (princ
-                              (color-text :red
-                                          (format nil "~A: ~A"
-                                                  (type-of (assertion-reason f))
-                                                  (safe-print-to-string (assertion-reason f))))
-                              stream)
-                             (fresh-line stream))
-                           (with-indent (stream +2)
-                             (when (assertion-diff f)
-                               (princ (color-text :yellow (assertion-diff f)) stream)
-                               (fresh-line stream))
-                             (princ
-                              (color-text :gray (prin1-to-string f))
-                              stream)
-                             (fresh-line stream)
-                             (when (assertion-stacks f)
-                               (write-char #\Newline stream)
-                               (let ((*print-circle* nil))
-                                 (ignore-errors
-                                  (loop repeat 15
-                                        for stack in (assertion-stacks f)
-                                        for text = #+sbcl stack
-                                                   #-sbcl (present-object stack nil)
-                                        do (princ (color-text :gray text) stream)
-                                           (fresh-line stream))))))))))))))
+                      do (print-failed-assertion stream f i printed-p))))))))
   (fresh-line stream)
   (unless (= 0 (length pending-tests))
     (princ
