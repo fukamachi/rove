@@ -67,6 +67,7 @@
                "rove/tests/drop-bordeaux-threads"
                "rove/tests/thread-assertions"
                "rove/tests/stream-write-string"
+               "rove/tests/nested-failing"
                "rove/tests/model"
                "rove/tests/snapshot"
                "rove/tests/update-snapshots-in-test-op"

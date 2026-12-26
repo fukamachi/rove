@@ -178,7 +178,11 @@
        (length (stats-pending-tests context)))))
 
 (defun new-context (stats test-name kind expect-failure)
-  (let ((context (make-instance 'stats :name test-name :kind kind
+  (let* ((expect-failure (or expect-failure
+                             (when (and (null kind)
+                                        (stats-expect-failure-p (stats-context stats)))
+                               :testing)))
+         (context (make-instance 'stats :name test-name :kind kind
                                         :expect-failure expect-failure)))
     (push context (stats-contexts stats))
     context))
@@ -253,6 +257,23 @@
   (setf (slot-value assertion 'rove/core/result::desc)
         (format nil "Expected to fail: ~A" (assertion-description assertion))))
 
+(defun expected-failure-result (context result)
+  (cond ((and (typep result 'test)
+              (eq (rove/core/result::test-kind result) :failing))
+         (expected-failure-result
+          context
+          (make-instance (if (typep result 'passed) 'passed-assertion 'failed-assertion)
+                         :form (test-name result)
+                         :desc (test-description result)
+                         :labels (stats-context-labels *stats*))))
+        ((typep result 'passed-assertion)
+         (mark-unexpected-pass result)
+         result)
+        ((typep result 'failed-assertion)
+         (when (eq (stats-expect-failure-p context) :testing)
+           (change-class result 'passed-assertion)))
+        (t result)))
+
 (defmethod record :around ((stats stats) object)
   (with-results-lock (stats)
     (cond ((closed-worker-p stats)
@@ -268,14 +289,17 @@
                     (null (test-results object))))
            nil)
           ((and (context-failing-finished-p (stats-context stats))
-                (typep object 'failed))
+                (eq (stats-expect-failure-p (stats-context stats)) t)
+                (typep object 'failed-assertion))
            nil)
           (t
            (let ((context (stats-context stats)))
              (multiple-value-prog1 (call-next-method)
-               (when (and (context-failing-finished-p context)
-                          (typep object 'passed-assertion))
-                 (mark-unexpected-pass object)
+               (when (context-failing-finished-p context)
+                 (let ((result (expected-failure-result context object)))
+                   (if result
+                       (setf (first (stats-results context)) result)
+                       (pop (stats-results context))))
                  (rebuild-result-counts context))
                (when (context-finished-test context)
                  (refresh-finished-contexts stats))))))))
@@ -358,8 +382,6 @@
                               (*thread-reporter* stats)
                               (*thread-contexts* contexts)
                               (*thread-run* run))
-                          (when (stats-expect-failure-p context)
-                            (finish-failing context))
                           (funcall finish))))
                 (thread-run-open-contexts run)))))))
 
@@ -368,6 +390,8 @@
     (cond ((closed-worker-p stats)
            (leave-context stats))
           (t
+           (when (stats-expect-failure-p (stats-context stats))
+             (finish-failing (stats-context stats)))
            (let* ((context (stats-context stats))
                   (test (make-instance (if (passedp context) 'passed-test 'failed-test)
                                        :name name
@@ -406,20 +430,19 @@
 (defun finish-failing (context)
   (with-results-lock (*stats*)
     (unless (or (closed-worker-p *stats*) (context-failing-finished-p context))
-      (let ((unexpected-passes (passed-tests context))
-            (results (remove-if (lambda (result) (typep result 'failed))
-                                (stats-results context)))
+      (let ((results (loop for object in (stats-results context)
+                           for result = (expected-failure-result context object)
+                           when result collect result))
             (*suppress-assertion-printing* t))
-        (setf (stats-passed-tests context) (make-array 0 :adjustable t :fill-pointer 0)
-              (stats-failed-tests context) (make-array 0 :adjustable t :fill-pointer 0)
-              (stats-results context) (remove-if-not (lambda (result) (typep result 'pending))
-                                                     results))
-        (dolist (assertion unexpected-passes)
-          (mark-unexpected-pass assertion)
-          (record *stats* assertion))
+        (setf (stats-results context) (remove-if (lambda (result) (typep result 'failed-assertion))
+                                                 results))
+        (rebuild-result-counts context)
+        (dolist (result (reverse results))
+          (when (typep result 'failed-assertion)
+            (record *stats* result)))
         (setf (stats-results context) results
               (context-failing-finished-p context) t)
-        nil))))
+        (rebuild-result-counts context)))))
 
 (defun reclassify-test (object changed)
   (when (typep object 'test)
