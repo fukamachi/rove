@@ -15,7 +15,12 @@
       (total numbers))))
 
 (deftest large-frame-argument
-  (let ((frame (find "TOTAL" (frames-of-total (make-list 1000 :initial-element 0))
-                     :test #'search)))
-    (ok (search "(0 0 0 0 0 0 0 0 0 0 ...)" frame)
-        "a long argument is cut")))
+  (flet ((frame-of-total ()
+           (find "TOTAL" (frames-of-total (make-list 1000 :initial-element 0))
+                 :test #'search)))
+    (let ((*print-length* nil))
+      (ok (search "(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ...)" (frame-of-total))
+          "a long argument is cut"))
+    (let ((*print-length* 3))
+      (ok (search "(0 0 0 ...)" (frame-of-total))
+          "a bound *print-length* is respected"))))

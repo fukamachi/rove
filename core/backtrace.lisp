@@ -9,8 +9,8 @@
         (*print-readably* nil)
         (*print-circle* t)
         ;; A frame can hold arguments of any size.
-        (*print-length* 10)
-        (*print-level* 4))
+        (*print-length* (or *print-length* 20))
+        (*print-level* (or *print-level* 8)))
     (sb-debug:map-backtrace
      (lambda (frame)
        (push (with-output-to-string (stream)
