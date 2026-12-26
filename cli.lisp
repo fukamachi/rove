@@ -224,8 +224,9 @@ Example: rove my-app/tests::example-test")
              (rove/core/run::load-system-definition definition))
            (let ((component (rove/core/suite/file::project-source-component
                              path (truename definition))))
-             (when component
-               (values component (asdf:component-system component))))))))
+             (if component
+                 (values component (asdf:component-system component))
+                 (values nil (asdf:find-system (pathname-name definition) nil))))))))
 
 (defun run-lisp-suites (packages &optional system)
   (let* ((suites (loop for package in (rove/core/suite:shuffle-for-run packages)
@@ -244,6 +245,12 @@ Example: rove my-app/tests::example-test")
         (dolist (suite suites)
           (rove:run-suite suite :style rove:*default-reporter*)))))
 
+(defun file-test-filter (files)
+  (lambda (name suite)
+    (declare (ignore suite))
+    (member (get name 'rove/core/suite/package::test-load-pathname)
+            files :test #'equal)))
+
 (defun run-system-lisp (component system)
   (let* ((files (cons (asdf:component-pathname component)
                       (asdf:input-files (asdf:make-operation 'asdf:load-op) component)))
@@ -252,23 +259,29 @@ Example: rove my-app/tests::example-test")
     (let ((packages (rove/core/suite/file::ordered-packages
                      (mapcar #'rove/core/suite/file::file-test-packages files)))
           (rove/core/suite/package::*target-test-filter*
-            (lambda (name suite)
-              (declare (ignore suite))
-              (member (get name 'rove/core/suite/package::test-load-pathname)
-                      files :test #'equal))))
+            (file-test-filter files)))
       (run-lisp-suites packages system))))
+
+(defun run-direct-lisp (path system)
+  (multiple-value-bind (packages inferred-p)
+      (rove/core/stats:call-with-report-phase
+       rove/core/stats:*stats* :load (namestring path) path
+       (lambda ()
+         (let* ((*package* (find-package :cl-user))
+                (inferred-p (rove/core/suite/file::load-inferred-file-dependencies path system)))
+           (values (rove/core/suite/package:load-test-file-packages path) inferred-p))))
+    (let ((rove/core/suite/package::*target-test-filter*
+            (if inferred-p
+                (file-test-filter (list (truename path)))
+                rove/core/suite/package::*target-test-filter*)))
+      (run-lisp-suites packages))))
 
 (defun run-lisp (path system-option)
   (let ((rove/reporter::*load-plan-files* (list (truename path))))
     (multiple-value-bind (component system) (lisp-target-component path system-option)
       (if component
           (run-system-lisp component system)
-          (run-lisp-suites
-           (rove/core/stats:call-with-report-phase
-            rove/core/stats:*stats* :load (namestring path) path
-            (lambda ()
-              (let ((*package* (find-package :cl-user)))
-                (rove/core/suite/package:load-test-file-packages path)))))))))
+          (run-direct-lisp path system)))))
 
 (defun run-target (target system)
   (cond ((file-target-p target)

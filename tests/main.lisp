@@ -93,6 +93,7 @@
   (assert (rove:run :rove/tests/cli-select))
   (assert (rove:run :rove/tests/cli-target))
   (assert (rove:run :rove/tests/cli-target-lisp))
+  (assert (rove:run :rove/tests/unlisted-test-file))
   (assert (rove:run :rove/tests/cli-target-multiple))
   (assert (rove:run :rove/tests/cli-test-op-options))
   (assert (rove:run :rove/tests/cli-bare-system-target))
