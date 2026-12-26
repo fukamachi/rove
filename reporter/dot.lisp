@@ -45,3 +45,6 @@
                         (passed-tests reporter)
                         (failed-tests reporter)
                         (pending-tests reporter)))
+
+(defmethod rove/reporter::summarize-interrupted ((reporter dot-reporter))
+  (summarize reporter))

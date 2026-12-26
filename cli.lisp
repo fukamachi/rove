@@ -315,7 +315,8 @@ Example: rove my-app/tests::example-test")
   (values nil nil))
 
 (defun finish-invocation (target invocation condition interrupted-reporter
-                          options allow-empty-p filtered-p unknown-name bailed-p around-entry-error-p)
+                          options allow-empty-p filtered-p unknown-name bailed-p around-entry-error-p
+                          each-teardown-error-p)
   (unless (or condition (cli-options-list-tests options))
     (rove/reporter::check-load-plan invocation
                                     (and (stringp target) (uiop:string-suffix-p target ".lisp"))))
@@ -346,6 +347,10 @@ Example: rove my-app/tests::example-test")
                                                          "No tests found for ~A.")
                                      :format-arguments (list target-label))))
           (t
+           (when (and each-teardown-error-p failed)
+             (push (make-instance 'rove/core/result:failed-assertion
+                                  :form nil :desc "Each teardown failed." :reason condition)
+                   (rove/reporter::invocation-summary-failures invocation)))
            (unless (or (cli-options-list-tests options)
                        (cli-options-failed-file options)
                        (typep invocation 'rove/reporter/jsonl::jsonl-invocation))
@@ -372,6 +377,9 @@ Example: rove my-app/tests::example-test")
   (let* ((rove:*default-test-timeout* (or (cli-options-timeout options) rove:*default-test-timeout*))
          (rove/reporter::*check-run-plans* (not (cli-options-list-tests options)))
          (around-entry-error nil)
+         (each-teardown-error nil)
+         (rove/core/suite/package::*note-each-teardown-error*
+           (lambda (condition) (setf each-teardown-error condition)))
          (rove/core/suite/package::*note-around-entry-error*
            (lambda (condition) (setf around-entry-error condition))))
     (multiple-value-bind (condition interrupted-reporter info)
@@ -400,7 +408,8 @@ Example: rove my-app/tests::example-test")
                                    invocation condition interrupted-reporter options
                                    (getf info :allow-empty-p) (getf info :filtered-p)
                                    (getf info :unknown-rerun-name) (getf info :stopped-after)
-                                   (and condition (eq condition around-entry-error)))
+                                   (and condition (eq condition around-entry-error))
+                                   (and condition (eq condition each-teardown-error)))
               (values status condition results info)))
         (error (condition) (values 2 condition nil info))))))
 

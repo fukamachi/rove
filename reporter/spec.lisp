@@ -10,7 +10,12 @@
   (:export #:spec-reporter))
 (in-package #:rove/reporter/spec)
 
-(defclass spec-reporter (reporter) ())
+(defclass spec-reporter (reporter)
+  ((printed-assertions :initform (make-hash-table :test 'eq)
+                       :reader printed-assertions)))
+
+(defmethod initialize :after ((reporter spec-reporter))
+  (clrhash (printed-assertions reporter)))
 
 (defmethod initialize-instance :after ((reporter spec-reporter) &rest initargs &key stream &allow-other-keys)
   (declare (ignore initargs))
@@ -42,6 +47,7 @@
 (defmethod record ((reporter spec-reporter) (object failed-assertion))
   (call-next-method)
   (unless *suppress-assertion-printing*
+    (setf (gethash object (printed-assertions reporter)) t)
     (let ((stream (reporter-stream reporter)))
       (fresh-line stream)
       (princ (color-text :red "× ") stream)
@@ -133,3 +139,10 @@
                (length passed)))
       (t
        (format stream "  No tests ran.~%")))))
+
+(defmethod rove/reporter::summarize-interrupted ((reporter spec-reporter))
+  (format-failure-tests (reporter-stream reporter)
+                        (passed-tests reporter)
+                        (failed-tests reporter)
+                        (pending-tests reporter)
+                        :printed-assertions (printed-assertions reporter)))
