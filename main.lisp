@@ -126,7 +126,13 @@ JUnit XML, whatever STYLE prints."))
               *target-test-filter*
               (and *test-filter* (not (funcall *test-filter* test-name))))
       (return-from run-test (values t nil)))
-    (let ((suite (unless *running-deftest* (find-test-suite test-name))))
+    (let ((suite (unless *running-deftest* (find-test-suite test-name)))
+          (top-level-p
+            (or (null *stats*)
+                (and (not *running-deftest*)
+                     (null rove/reporter::*worker-bindings*)
+                     (null rove/reporter::*report-invocation*)
+                     (rove/core/stats::toplevel-stats-p *stats*)))))
       (with-reporter style
         (begin-snapshot-run *stats*)
         (flet ((run-body ()
@@ -143,10 +149,14 @@ JUnit XML, whatever STYLE prints."))
                             (run-body))))
             (let ((passed (rove/core/stats::finalize-results
                            *stats* (lambda () (finish-snapshots *stats*)))))
-              (when (or (some #'snapshot-failure-p (stats-results *stats*))
-                        (and (typep *stats* 'spec-reporter)
-                             (root-plan-mismatch-p *stats*)))
-                (summarize *stats*))
+              (cond ((typep *stats* '(and rove/reporter/quiet:quiet-reporter
+                                         (not rove/reporter/jsonl:jsonl-reporter)))
+                     (when (or top-level-p (some #'snapshot-failure-p (stats-results *stats*)))
+                       (rove/reporter/quiet::summarize-single-test *stats* passed top-level-p)))
+                    ((or (some #'snapshot-failure-p (stats-results *stats*))
+                         (and (typep *stats* 'spec-reporter)
+                              (root-plan-mismatch-p *stats*)))
+                     (summarize *stats*)))
               (values passed result))))))))
 
 (defun run-test-group (tests)

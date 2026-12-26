@@ -34,6 +34,7 @@
                "rove/tests/suite-plan-mismatch"
                "rove/tests/summary-deftest-names"
                "rove/tests/quiet-reporter"
+               "rove/tests/run-test-total"
                "rove/tests/thread-output"
                "rove/tests/print-case"
                "rove/tests/quiet-line-start"
