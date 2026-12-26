@@ -9,6 +9,7 @@
                 #:get-test
                 #:remove-test
                 #:system-suites
+                #:depleted-suite-p
                 #:suite-name
                 #:suite-tests
                 #:run-suite-tests
@@ -129,7 +130,11 @@
 (defun test-system-suites (system &optional strict-prefix-p)
   (typecase system
     (asdf:package-inferred-system
-     (mapcar #'package-suite (inferred-system-packages system strict-prefix-p)))
+     (let ((named-package (find-package (string-upcase (asdf:component-name system)))))
+       (remove-if (lambda (suite)
+                    (and (not (eq named-package (rove/core/suite/package:suite-package suite)))
+                         (depleted-suite-p suite)))
+                  (mapcar #'package-suite (inferred-system-packages system strict-prefix-p)))))
     (otherwise (system-suites system))))
 
 (defun call-with-loaded-system-suites (system suites warn-on-empty function)

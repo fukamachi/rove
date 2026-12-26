@@ -34,6 +34,7 @@
            #:*mark-match-found-p*
            #:find-suite
            #:system-suites
+           #:depleted-suite-p
            #:load-test-file-packages
            #:get-test
            #:set-test
@@ -126,11 +127,6 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
   (loop for suite being the hash-value of *package-suites*
         collect suite))
 
-(defun system-suites (system)
-  (mapcar (lambda (package)
-            (gethash package *package-suites*))
-          (system-packages system)))
-
 (defclass suite ()
   ((name :type string
          :initarg :name
@@ -173,6 +169,25 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 (defun suite-tests (suite)
   (reverse (remove-if #'null (slot-value suite '%tests) :key #'get-test)))
 
+(defun depleted-suite-p (suite)
+  (and suite
+       (slot-value suite '%tests)
+       (not (or (suite-tests suite)
+                (suite-setup suite)
+                (suite-teardown suite)
+                (suite-around-function suite)
+                (suite-each-around-function suite)
+                (suite-each-setup suite)
+                (suite-each-teardown suite)
+                (suite-before-hooks suite)
+                (suite-after-hooks suite)))))
+
+(defun system-suites (system)
+  (remove-if #'depleted-suite-p
+             (mapcar (lambda (package)
+                       (gethash package *package-suites*))
+                     (system-packages system))))
+
 (defun find-test-suite (name)
   (find-if (lambda (suite) (member name (slot-value suite '%tests))) (all-suites)))
 
@@ -212,12 +227,18 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
     (load file)
     (nreverse (gethash file *loaded-test-packages*))))
 
+(defvar *loading-test-source* nil)
+(defvar *loading-test-inputs* nil)
+
 (defun set-test (name test-fn &optional definition)
   (check-type name symbol)
   (pushnew name (slot-value (package-suite *package*) '%tests)
            :test 'eq)
   (setf (get name 'test) test-fn)
   (setf (get name 'test-load-pathname) *load-pathname*)
+  (setf (get name 'test-source-file)
+        (when (member *load-truename* *loading-test-inputs* :test #'equal)
+          *loading-test-source*))
   (set-test-definition definition name)
   (when *load-pathname*
     (record-file-test-package *load-pathname* *package*))
@@ -228,8 +249,30 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
 (defun remove-test (name)
   (remprop name 'test)
   (remprop name 'test-load-pathname)
+  (remprop name 'test-source-file)
   (set-test-definition nil name)
   (values))
+
+(defun call-with-test-file-load (operation component function)
+  (let* ((source (asdf:component-pathname component))
+         (*loading-test-source* (or (probe-file source) source))
+         (*loading-test-inputs* (remove nil (mapcar #'probe-file
+                                                    (asdf:input-files operation component))))
+         (previous-tests
+           (loop for suite in (all-suites)
+                 append (loop for name in (suite-tests suite)
+                              when (equal *loading-test-source* (get name 'test-source-file))
+                                collect (cons name (get-test name))))))
+    (multiple-value-prog1 (funcall function)
+      (dolist (entry previous-tests)
+        (when (eq (get-test (car entry)) (cdr entry))
+          (remove-test (car entry)))))))
+
+(defmethod asdf:perform :around ((operation asdf:load-op) (component asdf:cl-source-file))
+  (call-with-test-file-load operation component (lambda () (call-next-method))))
+
+(defmethod asdf:perform :around ((operation asdf:load-source-op) (component asdf:cl-source-file))
+  (call-with-test-file-load operation component (lambda () (call-next-method))))
 
 (defun run-hook (hook)
   (destructuring-bind (name . fn)
@@ -397,7 +440,9 @@ global per-test cleanup, e.g. quiescing background threads between tests.")
                         (dolist (test tests)
                           (when (deftest-withheld-p)
                             (return))
-                          (call-with-suite-test-hooks suite (lambda () (funcall (get-test test))))))
+                          (let ((function (get-test test)))
+                            (when function
+                              (call-with-suite-test-hooks suite (lambda () (funcall function)))))))
                       :run-around-p (not (null tests)))))
               (if wrap
                   (funcall wrap #'run-suite)

@@ -27,6 +27,7 @@
                "rove/tests/atom-and-env"
                "rove/tests/marks"
                "rove/tests/no-suite-warning"
+               "rove/tests/deleted-deftests"
                "rove/tests/two-packages-in-file"
                "rove/tests/hidden-test-package"
                "rove/tests/summary"
