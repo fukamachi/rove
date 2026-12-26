@@ -8,7 +8,7 @@
                 #:teardown-error-stream)
   (:import-from #:rove/reporter #:reporter #:reporter-stream #:invoke-reporter)
   (:import-from #:rove/core/test)
-  (:import-from #:rove/utils/reporter #:package-qualified-name)
+  (:import-from #:rove/utils/reporter #:package-qualified-name #:safe-print-to-string)
   (:export #:quiet-reporter))
 (in-package #:rove/reporter/quiet)
 
@@ -209,14 +209,12 @@
 
 (defun printed-field (object &optional readable)
   (escape-field
-   (handler-case
-       (let ((*print-circle* t)
-             (*print-readably* nil)
-             (*print-pretty* nil)
-             (*print-length* 20)
-             (*print-level* 8))
-         (if readable (prin1-to-string object) (princ-to-string object)))
-     (error () "<could not be printed>"))
+   (let ((*print-circle* t)
+         (*print-readably* nil)
+         (*print-pretty* nil)
+         (*print-length* 20)
+         (*print-level* 8))
+     (safe-print-to-string object readable))
    240))
 
 (defun qualified-name (name)

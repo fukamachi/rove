@@ -7,6 +7,7 @@
   (:import-from #:rove/core/test)
   (:import-from #:rove/reporter #:invoke-reporter #:reporter-stream #:*report-stream*)
   (:import-from #:rove/reporter/quiet #:quiet-reporter)
+  (:import-from #:rove/utils/reporter #:safe-print-to-string)
   (:export #:jsonl-reporter))
 (in-package #:rove/reporter/jsonl)
 
@@ -67,13 +68,11 @@
 (defun condition-fields (condition)
   (list (cons "type" (princ-to-string (type-of condition)))
         (cons "message"
-              (handler-case
-                  (let ((*print-length* nil)
-                        (*print-level* nil)
-                        (*print-lines* nil)
-                        (*print-circle* t))
-                    (princ-to-string condition))
-                (error () "<could not be printed>")))))
+              (let ((*print-length* nil)
+                    (*print-level* nil)
+                    (*print-lines* nil)
+                    (*print-circle* t))
+                (safe-print-to-string condition)))))
 
 (defun value-field (value)
   (typecase value

@@ -8,7 +8,7 @@
   (:import-from #:uiop)
   (:import-from #:rove/reporter)
   (:import-from #:rove/reporter/quiet #:resolve-stream)
-  (:import-from #:rove/utils/reporter #:package-qualified-name)
+  (:import-from #:rove/utils/reporter #:package-qualified-name #:safe-print-to-string)
   (:export #:call-with-annotation-output #:emit-annotations))
 (in-package #:rove/ci/github-annotations)
 
@@ -65,7 +65,7 @@
          (located (and (first location) (typep (second location) '(integer 1))))
          (reason (assertion-reason assertion))
          (description (assertion-description assertion))
-         (message (cond (reason (format nil "~A ~A" description reason))
+         (message (cond (reason (format nil "~A ~A" description (safe-print-to-string reason)))
                         (t description))))
     (format stream "~&::error ~@[file=~A,~]~@[line=~D,~]title=~A::~A~%"
             (when located (annotation-file (first location) workspace))
