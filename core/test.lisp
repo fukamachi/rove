@@ -182,9 +182,9 @@
        (test-begin *stats* ,desc)
        (unwind-protect
             (with-context (,context :name ,desc :description ,desc
-                                    :expect-failure t)
+                                    :kind :failing :expect-failure t)
               ,@body
-              (rove/core/stats::finish-failing ,context))
+              nil)
          (test-finish *stats* ,desc)))))
 
 (defmacro setup (&body body)

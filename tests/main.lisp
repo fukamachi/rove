@@ -68,6 +68,7 @@
   #+sbcl
   (assert (rove:run :rove/tests/thread-assertions))
   (assert (rove:run :rove/tests/stream-write-string))
+  (assert (rove:run :rove/tests/nested-failing))
   (assert (rove:run :rove/tests/model))
   (assert (rove:run :rove/tests/marks))
   (assert (rove:run :rove/tests/no-suite-warning))

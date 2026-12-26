@@ -132,6 +132,8 @@ Use `testing` to group assertions under a description.
 `failing` expects all assertions in its body to fail. If any passes, Rove
 fails the test and reports the assertions that passed unexpectedly. Use it
 for code with known bugs or incomplete implementations.
+The same rule applies to assertions in `testing` blocks in `failing`.
+A nested `failing` block must fail for the outer `failing` block to pass.
 
 ```common-lisp
 (deftest incomplete-feature
