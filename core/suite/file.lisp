@@ -331,8 +331,8 @@ package-inferred system."
                            (some (lambda (output)
                                    (file-package (uiop:lispize-pathname output) nil))
                                  outputs))))
-          (when package
-            (list package))))))
+          (ordered-packages (list (when package (list package))
+                                  test-packages))))))
 
 (defun ordered-packages (package-groups)
   (remove-duplicates (loop for group in package-groups append group) :from-end t))
