@@ -332,36 +332,87 @@
                                 collect suite and do (setf (gethash suite seen) t))
           when ordered collect (cons system ordered))))
 
-(defun resolve-targets (targets system-option)
+(defun call-with-local-envs (env function)
+  (let ((before-env nil))
+    (unwind-protect
+         (progn
+           (dolist (entry env)
+             (destructuring-bind (key . value) entry
+               (push (cons key (or (uiop:getenv key) "")) before-env)
+               (setf (uiop:getenv key) value)))
+           (funcall function))
+      (dolist (entry before-env)
+        (setf (uiop:getenv (car entry)) (cdr entry))))))
+
+(defstruct target-selection
+  env
+  (groups (make-hash-table :test 'eq))
+  (tests (make-hash-table :test 'eq)))
+
+(defun ordered-target-selections (selections)
+  (stable-sort
+   (loop for selection in selections
+         append (loop for (system . suites) in (ordered-target-suites (target-selection-groups selection))
+                      collect (list selection system suites)))
+   (lambda (first second)
+     (and first (or (null second)
+                    (string< (asdf:component-name first) (asdf:component-name second)))))
+   :key #'second))
+
+(defun run-target-selections (ordered)
+  (loop with remaining = (rove/core/suite:shuffle-for-run ordered)
+        while remaining
+        for selection = (caar remaining)
+        for targets = (loop while (and remaining (eq selection (caar remaining)))
+                            collect (destructuring-bind (selection system suites) (pop remaining)
+                                      (declare (ignore selection))
+                                      (rove/core/suite::loaded-system-target system suites)))
+        do (let ((rove/core/suite/package::*target-test-filter*
+                   (lambda (name suite) (member name (gethash suite (target-selection-tests selection))))))
+             (call-with-local-envs
+              (target-selection-env selection)
+              (lambda () (rove/core/suite::run-system-targets targets))))))
+
+(defun resolve-targets (targets system-option default-env)
   (let ((loaded (make-hash-table :test 'eq))
         (delegated (make-hash-table :test 'equal))
-        (groups (make-hash-table :test 'eq))
-        (selected-tests (make-hash-table :test 'eq))
+        (selections nil)
+        (seen-tests (make-hash-table :test 'eq))
         (matched-p nil)
         (compile-outputs (when rove/core/snapshot:*update-snapshots*
                            (make-hash-table :test 'equal))))
-    (labels ((collect-suite (system suite)
+    (labels ((selection-for-env (env)
+               (or (find env selections :key #'target-selection-env :test #'equal)
+                   (let ((selection (make-target-selection :env env)))
+                     (push selection selections)
+                     selection)))
+             (collect-suite (system suite marks env)
                (dolist (name (rove/core/suite/package:suite-tests suite))
-                 (when (or (null rove/core/suite/package::*target-test-filter*)
-                           (funcall rove/core/suite/package::*target-test-filter* name suite))
+                 (when (and (or (null rove/core/suite/package::*target-test-filter*)
+                                (funcall rove/core/suite/package::*target-test-filter* name suite))
+                            (or (null marks)
+                                (rove/core/marks:eval-mark-expr marks (rove/core/marks:test-marks name))))
                    (setf matched-p t)
-                   (pushnew suite (gethash system groups))
-                   (pushnew name (gethash suite selected-tests)))))
-             (collect-suites (system suite)
+                   (unless (gethash name seen-tests)
+                     (setf (gethash name seen-tests) t)
+                     (let ((selection (selection-for-env env)))
+                       (pushnew suite (gethash system (target-selection-groups selection)))
+                       (push name (gethash suite (target-selection-tests selection))))))))
+             (collect-suites (system suite &optional marks (env default-env))
                (cond (system
                       (unless (gethash system loaded)
-                        (rove/core/suite::load-system-tests system)
+                        (call-with-local-envs env (lambda () (rove/core/suite::load-system-tests system)))
                         (setf (gethash system loaded) t))
                       (let ((suites (rove/core/suite::test-system-suites
                                      system (not (null rove/core/suite/package::*target-test-filter*)))))
                         (dolist (suite suites)
-                          (when suite (collect-suite system suite)))
+                          (when suite (collect-suite system suite marks env)))
                         (unless (some (lambda (suite)
                                         (and suite (rove/core/suite/package:suite-tests suite)))
                                       suites)
                           (warn 'rove/core/suite::no-tests-found
                                 :system-name (asdf:component-name system)))))
-                     (t (collect-suite nil suite))))
+                     (t (collect-suite nil suite marks env))))
              (collect-test-op (name)
                (multiple-value-bind (visits cached-p) (gethash name delegated)
                  (cond (cached-p
@@ -369,9 +420,9 @@
                           (apply #'collect-suites visit)))
                        (t
                         (let ((rove/core/suite/package::*collect-test-suites*
-                                (lambda (system suite)
-                                  (push (list system suite) visits)
-                                  (collect-suites system suite))))
+                                (lambda (system suite &optional marks (env default-env))
+                                  (push (list system suite marks env) visits)
+                                  (collect-suites system suite marks env))))
                           (test-system name))
                         (setf (gethash name delegated) (nreverse visits)))))))
       (let ((rove/core/suite/package::*collect-test-suites* #'collect-suites)
@@ -385,13 +436,9 @@
             (error (condition) (error 'no-target-tests :target target :cause condition)))
           (unless matched-p
             (error 'no-target-tests :target target)))))
-    (let ((ordered (ordered-target-suites groups)))
+    (let ((ordered (ordered-target-selections (nreverse selections))))
       (lambda ()
-        (let ((rove/core/suite/file::*snapshot-compile-outputs* compile-outputs)
-              (rove/core/suite/package::*target-test-filter*
-                (lambda (name suite) (member name (gethash suite selected-tests)))))
+        (let ((rove/core/suite/file::*snapshot-compile-outputs* compile-outputs))
           (rove/core/suite::call-with-suite
            (lambda ()
-             (rove/core/suite::run-system-targets
-              (loop for (system . suites) in (rove/core/suite:shuffle-for-run ordered)
-                    collect (rove/core/suite::loaded-system-target system suites))))))))))
+             (run-target-selections ordered))))))))
