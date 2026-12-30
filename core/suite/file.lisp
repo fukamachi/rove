@@ -76,8 +76,8 @@ translations may be reconfigured during an interactive session."
         (return pathname))
       ;; Determine the actual cache root: prefer the dynamically probed root
       ;; (which honours ASDF_OUTPUT_TRANSLATIONS) over *user-cache*.
-      (let* ((cache-root (or (effective-fasl-cache-root)
-                             asdf:*user-cache*)))
+      (let ((cache-root (or (effective-fasl-cache-root)
+                            asdf:*user-cache*)))
         (unless cache-root
           (return pathname))
         (let* ((fasl-str (namestring pathname))
@@ -149,13 +149,13 @@ translations may be reconfigured during an interactive session."
   "The names of the dependencies of a system whose files belong to it: those
 under its name and, for an aggregate, those it lists in its primary system."
   (let ((system (asdf:find-system system-designator)))
-    (let* ((already-seen (make-hash-table :test 'equal))
-           (deps (loop for spec in (asdf:component-sideway-dependencies system)
-                       for name = (dependency-name spec)
-                       when name collect (string-downcase name)))
-           (system-name (asdf:component-name system))
-           (primary-prefix (when (aggregate-system-p system)
-                             (format nil "~A/" (asdf:primary-system-name system)))))
+    (let ((already-seen (make-hash-table :test 'equal))
+          (deps (loop for spec in (asdf:component-sideway-dependencies system)
+                      for name = (dependency-name spec)
+                      when name collect (string-downcase name)))
+          (system-name (asdf:component-name system))
+          (primary-prefix (when (aggregate-system-p system)
+                            (format nil "~A/" (asdf:primary-system-name system)))))
       (let ((system-component-names
               (remove-if-not (lambda (name)
                                (and (not (gethash name already-seen))

@@ -121,13 +121,15 @@
       (when (assertion-stacks f)
         (write-char #\Newline stream)
         (let ((*print-circle* nil))
-          (ignore-errors
-           (loop repeat 15
-                 for stack in (assertion-stacks f)
-                 for text = #+sbcl stack
-                            #-sbcl (present-object stack nil)
-                 do (princ (color-text :gray text) stream)
-                    (fresh-line stream))))))))
+          (handler-case
+              (loop repeat 15
+                    for stack in (assertion-stacks f)
+                    for text = #+sbcl stack
+                               #-sbcl (present-object stack nil)
+                    do (princ (color-text :gray text) stream)
+                       (fresh-line stream))
+            ;; Stack diagnostics are optional, so a printing error must not hide later failures.
+            (error () nil)))))))
 
 (defun format-failure-tests (stream passed-tests failed-tests pending-tests
                              &key printed-assertions)

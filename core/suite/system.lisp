@@ -129,13 +129,17 @@ TARGET lists."
 
 (defun hooks-reachable-p (name target-designator)
   "True when the files an aggregate target lists can use the hooks of NAME."
-  (let ((target (ignore-errors (asdf:find-system target-designator nil))))
+  (let ((target (handler-case (asdf:find-system target-designator nil)
+                  ;; Failed ASDF lookups cannot establish hook reachability.
+                  (error () nil))))
     (and target
          (aggregate-system-p target)
          (some (lambda (listed)
                  (or (equal name listed)
                      (subsystem-name-p name listed)))
-               (ignore-errors (package-inferred-system-component-names target))))))
+               (handler-case (package-inferred-system-component-names target)
+                 ;; Incomplete dependency discovery cannot establish hook reachability.
+                 (error () nil))))))
 
 (defun call-with-system-hooks (name function)
   (let ((hooks (gethash name *system-hooks*)))

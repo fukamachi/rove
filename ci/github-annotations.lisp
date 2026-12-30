@@ -25,10 +25,10 @@
 (defun call-with-annotation-output (function)
   (when *annotation-run-active*
     (return-from call-with-annotation-output (funcall function nil)))
-  (let* ((output (when (and (not (rove/core/stats::deftest-context-p *stats*))
-                            (equal (uiop:getenv "GITHUB_ACTIONS") "true"))
-                   (annotation-error-stream)))
-         (*annotation-run-active* t))
+  (let ((output (when (and (not (rove/core/stats::deftest-context-p *stats*))
+                           (equal (uiop:getenv "GITHUB_ACTIONS") "true"))
+                  (annotation-error-stream)))
+        (*annotation-run-active* t))
     (funcall function output)))
 
 (defmethod rove/reporter::reporter-worker-bindings :around ((reporter rove/reporter:reporter))

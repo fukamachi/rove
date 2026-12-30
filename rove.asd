@@ -58,6 +58,7 @@
                "rove/tests/run-logic-in-core"
                "rove/tests/github-annotations"
                "rove/tests/broken-condition-report"
+               "rove/tests/swallowed-errors"
                "rove/tests/teardown-body-error"
                #+sbcl
                "rove/tests/backtrace"

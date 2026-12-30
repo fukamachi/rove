@@ -107,6 +107,7 @@
   (assert (rove:run :rove/tests/run-logic-in-core))
   (assert (rove:run :rove/tests/github-annotations))
   (assert (rove:run :rove/tests/broken-condition-report))
+  (assert (rove:run :rove/tests/swallowed-errors))
   (assert (rove:run :rove/tests/teardown-body-error))
   #+sbcl
   (assert (rove:run :rove/tests/backtrace))

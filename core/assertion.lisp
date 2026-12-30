@@ -45,7 +45,7 @@
 (defvar *debug-on-error*
   (let ((debug-on-error-symbol (intern (string :*rove-debug-on-error*) :cl-user)))
     (and (boundp debug-on-error-symbol)
-	 (symbol-value debug-on-error-symbol))))
+         (symbol-value debug-on-error-symbol))))
 
 (defvar *quit-on-failure*
   (let ((quit-on-failure-symbol (intern (string :*rove-quit-on-failure*) :cl-user)))
@@ -344,8 +344,8 @@
 
 (defun equal* (x y)
   (flet ((equal-or-both-uninterned-symbol-p (x1 y1)
-	   (or (equal x1 y1)
-	       (and (symbolp x1) (symbolp y1)
+           (or (equal x1 y1)
+               (and (symbolp x1) (symbolp y1)
                     (null (symbol-package x1))
                     (null (symbol-package y1))))))
     (tree-equal x y :test #'equal-or-both-uninterned-symbol-p)))
