@@ -52,3 +52,23 @@ jobs:
             --eval '(assert (equal (truename (asdf:system-source-directory "rove")) (truename "./")))' \
             --eval '(ql:quickload "rove/tests")' \
             --eval '(asdf:test-system "rove")'
+
+  lint:
+    name: Mallet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Mallet
+        env:
+          MALLET_VERSION: 0.10.1
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/fukamachi/mallet/$MALLET_VERSION/scripts/install.sh" -o "$RUNNER_TEMP/install-mallet.sh"
+          sh "$RUNNER_TEMP/install-mallet.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run Mallet
+        run: mallet --fail-on info bin ci core reporter utils main.lisp cli.lisp reporter.lisp scripts tests rove.asd
