@@ -114,6 +114,35 @@ seconds. Set the global default with `*default-test-timeout*`. A default of
 Use timeouts to detect hangs. Rove interrupts the test body asynchronously,
 so cleanup such as an `unwind-protect` can be left unfinished.
 
+### deftest-parametrize (name bindings &body body)
+
+Define one `deftest` per parameter row. Useful when the same assertions should run against many input vectors.
+
+```common-lisp
+(deftest-parametrize add
+    ((a b expected)
+     (1 2 3)
+     (0 0 0)
+     (-1 1 0))
+  (ok (= (+ a b) expected)))
+;; registers ADD/0, ADD/1, ADD/2
+
+(deftest-parametrize doubles
+    ((n expected) :ids ("two" "four")
+     (1 2)
+     (2 4))
+  (ok (= (* n 2) expected)))
+;; registers DOUBLES/TWO, DOUBLES/FOUR
+
+;; Table from a load-time form:
+(defparameter *cases* '((1 2 3) (4 5 9)))
+(deftest-parametrize add-dyn
+    ((a b expected) :rows *cases*)
+  (ok (= (+ a b) expected)))
+```
+
+`parametrize-test-name` builds the per-row symbol (`NAME/0` or `NAME/ID`). Ids must be unique after upcasing; a literal `:ids (...)` list is data in both forms, any other `:ids` form is evaluated alongside `:rows`. Malformed tables (arity mismatch, duplicate ids or variables, unknown options) are rejected at macroexpansion. Redefining `NAME` with fewer rows unregisters the rows that disappeared.
+
 ### testing (description &body body)
 
 Use `testing` to group assertions under a description.
