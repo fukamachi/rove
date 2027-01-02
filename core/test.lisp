@@ -6,7 +6,6 @@
   (:import-from #:rove/core/assertion
                 #:*debug-on-error*
                 #:*quit-on-failure*
-                #:failed-assertion
                 #:quit-early)
   (:import-from #:rove/core/result
                 #:test-definition
@@ -65,7 +64,7 @@
             (funcall thunk))
         (#+sbcl sb-ext:timeout #-sbcl bt2:timeout ()
           (record *stats*
-                  (make-instance 'failed-assertion
+                  (make-instance 'test-error-assertion
                                  :form `(timeout ,seconds)
                                  :labels (and *stats*
                                               (stats-context-labels *stats*))
@@ -130,7 +129,7 @@
                  (handler-bind ((error
                                   (lambda (e)
                                     (record *stats*
-                                            (make-instance 'failed-assertion
+                                            (make-instance 'test-error-assertion
                                                            :form t
                                                            :reason e
                                                            :stacks #+sbcl (capture-stack)
@@ -143,6 +142,7 @@
     (test-finish *stats* desc)
 
     (when (and *quit-on-failure*
+               (not (in-expected-failure-p *stats*))
                (not (passedp (stats-context *stats*))))
       (error 'quit-early))))
 

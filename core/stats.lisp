@@ -19,6 +19,7 @@
            #:stats-pending-tests
            #:context-test-count
            #:record
+           #:test-error-assertion
            #:call-with-report-phase
            #:*system-hook-context*
            #:plan
@@ -257,8 +258,16 @@
   (setf (slot-value assertion 'rove/core/result::desc)
         (format nil "Expected to fail: ~A" (assertion-description assertion))))
 
+(defclass test-error-assertion (failed-assertion) ())
+
+(defun test-error-result-p (result)
+  (or (typep result 'test-error-assertion)
+      (and (typep result 'test)
+           (some #'test-error-result-p (failed-tests result)))))
+
 (defun expected-failure-result (context result)
-  (cond ((and (typep result 'test)
+  (cond ((test-error-result-p result) result)
+        ((and (typep result 'test)
               (eq (rove/core/result::test-kind result) :failing))
          (expected-failure-result
           context
@@ -290,7 +299,8 @@
            nil)
           ((and (context-failing-finished-p (stats-context stats))
                 (eq (stats-expect-failure-p (stats-context stats)) t)
-                (typep object 'failed-assertion))
+                (typep object 'failed-assertion)
+                (not (test-error-result-p object)))
            nil)
           (t
            (let ((context (stats-context stats)))

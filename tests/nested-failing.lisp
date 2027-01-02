@@ -21,6 +21,14 @@
                   (nil (testing "n" (ok t "unexpected-four") (ok t "unexpected-five"))
                        "unexpected-four" "unexpected-five")
                   (nil (progn (ok t "unexpected-direct") (testing "n" (ok nil))) "unexpected-direct")
+                  (nil (progn (error "boom") (ok t)))
+                  (nil (progn (ok nil) (error "boom")))
+                  (nil (testing "n" (error "boom")))
+                  (nil (failing "g" (error "boom")))
+                  (nil (failing "g" (testing "n" (error "boom"))))
+                  (nil (failing "g" (failing "h" (error "boom"))))
+                  (t (ok (error "boom")))
+                  (t (testing "n" (ok (error "boom"))))
                   (t (testing "n" (ok nil) (ok nil)))
                   (t (testing "n" (plan 2) (ok nil) (ok nil)))
                   (t (testing "n" (plan 0)))
@@ -57,3 +65,31 @@
                (unless (eq style :none)
                  (dolist (description descriptions)
                    (ok (search (format nil "Expected to fail: ~A" description) output))))))))))))
+
+(deftest failing-with-quit-on-failure
+  (dolist (case '((t (ok nil) (testing "n" (ok nil)))
+                  (nil (error "boom"))
+                  (nil (testing "n" (failing "g" (error "boom"))))))
+    (destructuring-bind (later-test-runs &rest body) case
+      (call-with-fixture
+       (format nil "(defvar *ran-b* nil)
+                    (deftest a (failing \"f\" ~{~S~^ ~}))
+                    (deftest b (setf *ran-b* t) (ok nil))" body)
+       (lambda (system)
+         (let ((*quit-on-failure* t))
+           (multiple-value-bind (passed output errors)
+               (capture-run (lambda () (run-suite (find-package (string-upcase system))
+                                                  :style :none)))
+             (declare (ignore output))
+             (ok (null passed))
+             (ok (eq later-test-runs
+                     (symbol-value (find-symbol "*RAN-B*" (string-upcase system)))))
+             (ok (string= "" errors)))))))))
+
+(deftest timeout-inside-failing
+  (call-with-fixture
+   "(deftest (slow :timeout 0.05d0)
+      (failing \"f\" (ok nil)
+        (testing \"n\" (bt2:wait-on-semaphore (bt2:make-semaphore)))))"
+   (lambda (system)
+     (ok (null (capture-run (lambda () (run system :style :none))))))))
