@@ -72,7 +72,7 @@ Name each package after its file (`tests/users.lisp` is `my-app/tests/users`).
 
 - Only `ok` and `ng` check anything. `(signals …)`, `(equal …)` and the like on their own never fail a test, and a deftest without `ok` or `ng` passes.
 - Do not rely on data an earlier deftest left: the test then fails when run alone, with `--rerun` or with `--shard`.
-- `failing` passes while every assertion in it fails.
+- `failing` expects its assertions to fail. An escaped error or test timeout fails the test.
 - `--marks '(not :slow)'` selects by mark. `:timeout` is in seconds.
 - `matches` compares the printed value with a string literal. For a new one, write `""` and
   run with `--update-snapshots` (SBCL).
