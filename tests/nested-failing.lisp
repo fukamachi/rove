@@ -66,6 +66,28 @@
                  (dolist (description descriptions)
                    (ok (search (format nil "Expected to fail: ~A" description) output))))))))))))
 
+(deftest early-exit-from-failing
+  (dolist (case '((nil (handler-case (failing "k" (ok nil) (error "boom")) (error () nil)))
+                  (nil (handler-case (failing "k" (error "boom")) (error () nil)))
+                  (nil (catch 'x (failing "k" (ok nil) (throw 'x nil))))
+                  (nil (block nil (failing "k" (ok nil) (return nil))))
+                  (nil (catch 'x (failing "k" (throw 'x nil))))
+                  (nil (failing "k" (error "boom")))
+                  (nil (failing "k" (catch 'x (failing "inner" (throw 'x nil)))))
+                  (t (failing "k" (ok nil)))
+                  (t (failing "k" (ok (error "boom"))))
+                  (t (failing "k"))))
+    (destructuring-bind (expected body) case
+      (call-with-fixture
+       (format nil "(deftest example ~S)" body)
+       (lambda (system)
+         (multiple-value-bind (passed results) (run system :style :none)
+           (let* ((test (deftest-result results))
+                  (block (first (test-results test))))
+             (ok (eq expected passed) (prin1-to-string body))
+             (ok (typep block (if expected 'passed-test 'failed-test)))
+             (ok (= (if expected 0 1) (length (failed-tests block)))))))))))
+
 (deftest failing-with-quit-on-failure
   (dolist (case '((t (ok nil) (testing "n" (ok nil)))
                   (nil (error "boom"))
