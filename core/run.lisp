@@ -430,7 +430,7 @@
                                 (lambda (system suite &optional marks (env default-env))
                                   (push (list system suite marks env) visits)
                                   (collect-suites system suite marks env))))
-                          (test-system name))
+                          (call-with-local-envs default-env (lambda () (test-system name))))
                         (setf (gethash name delegated) (nreverse visits)))))))
       (let ((rove/core/suite/package::*collect-test-suites* #'collect-suites)
             (rove/core/suite/file::*snapshot-compile-outputs* compile-outputs))

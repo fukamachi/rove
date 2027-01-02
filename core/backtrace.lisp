@@ -6,18 +6,20 @@
 (defun capture-stack ()
   (let ((frames nil)
         (index 0)
+        (vector-length (find-symbol "*PRINT-VECTOR-LENGTH*" :sb-ext))
         (*print-readably* nil)
         (*print-circle* t)
-        ;; A frame can hold arguments of any size.
         (*print-length* (or *print-length* 20))
         (*print-level* (or *print-level* 8)))
-    (sb-debug:map-backtrace
-     (lambda (frame)
-       (push (with-output-to-string (stream)
-               (sb-debug::print-frame-call frame stream
-                                          :number index :emergency-best-effort t))
-             frames)
-       (incf index))
-     :from (or (sb-debug::resolve-stack-top-hint) :current-frame)
-     :count 15)
+    (progv (when vector-length (list vector-length))
+           (when vector-length (list (or (symbol-value vector-length) 200)))
+      (sb-debug:map-backtrace
+       (lambda (frame)
+         (push (with-output-to-string (stream)
+                 (sb-debug::print-frame-call frame stream
+                                            :number index :emergency-best-effort t))
+               frames)
+         (incf index))
+       :from (or (sb-debug::resolve-stack-top-hint) :current-frame)
+       :count 15))
     (nreverse frames)))
