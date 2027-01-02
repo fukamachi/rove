@@ -71,4 +71,4 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run Mallet
-        run: mallet --fail-on info bin ci core reporter utils main.lisp cli.lisp reporter.lisp scripts tests misc examples roswell rove.asd
+        run: mallet --fail-on info bin ci core reporter utils main.lisp cli.lisp reporter.lisp scripts tests misc examples roswell/rove.ros rove.asd
