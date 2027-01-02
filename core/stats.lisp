@@ -265,6 +265,16 @@
       (and (typep result 'test)
            (some #'test-error-result-p (failed-tests result)))))
 
+(defun record-incomplete-failing (context)
+  (with-results-lock (*stats*)
+    (unless (or (closed-worker-p *stats*)
+                (some #'test-error-result-p (stats-results context)))
+      (record *stats*
+              (make-instance 'test-error-assertion
+                             :form (stats-name context)
+                             :labels (stats-context-labels *stats*)
+                             :desc "Left failing block before completing its body.")))))
+
 (defun expected-failure-result (context result)
   (cond ((test-error-result-p result) result)
         ((and (typep result 'test)

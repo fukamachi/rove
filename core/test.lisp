@@ -177,14 +177,18 @@
 (defmacro failing (desc &body body)
   "Execute BODY expecting all assertions to fail. If any assertion passes,
    the failing block itself is marked as failed."
-  (let ((context (gensym "CONTEXT")))
+  (let ((context (gensym "CONTEXT"))
+        (completed (gensym "COMPLETED")))
     `(progn
        (test-begin *stats* ,desc)
        (unwind-protect
             (with-context (,context :name ,desc :description ,desc
                                     :kind :failing :expect-failure t)
-              ,@body
-              nil)
+              (let ((,completed nil))
+                (unwind-protect
+                     (progn ,@body (setf ,completed t) nil)
+                  (unless ,completed
+                    (rove/core/stats::record-incomplete-failing ,context)))))
          (test-finish *stats* ,desc)))))
 
 (defmacro setup (&body body)
