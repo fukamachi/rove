@@ -27,7 +27,7 @@
       (when body
         (write-line body stream)))))
 
-(defun call-with-aggregate-project (function &key tests-hook patched-hook own-hooks failing)
+(defun call-with-aggregate-project (function &key tests-hook patched-hook own-hooks failing load-env-test)
   (call-with-cli-fixture
    (lambda (app package source definition)
      (declare (ignore package source))
@@ -65,8 +65,8 @@
                             (format nil "=~A" app))
                     (format stream "(asdf:defsystem ~S :depends-on (\"rove\" (:feature :common-lisp \"rove\")) :components ((:file \"plain/a\") (:file \"plain/b\")))~%"
                             (name "plain"))
-                    (format stream "(asdf:defsystem ~S :perform (asdf:test-op (o c) (uiop:symbol-call :rove :run ~S)))~%"
-                            (concatenate 'string app "-op") (name "patched"))))
+                    (format stream "(asdf:defsystem ~S :perform (asdf:test-op (o c) ~@[ (asdf:load-system ~S)~] (uiop:symbol-call :rove :run ~S)))~%"
+                            (concatenate 'string app "-op") (when load-env-test (name "patched")) (name "patched"))))
                 (with-open-file (stream lib-definition :direction :output)
                   (format stream "(asdf:defsystem ~S :class :package-inferred-system)~%" lib))
                 (write-test-file root lib "main")
@@ -89,7 +89,12 @@
                                          (format nil "~{(system-setup ~S (rove/tests/aggregate-system::record :patched-setup))~%~}"
                                                  (list (name "patched") (name "p")))))
                 (write-test-file root app "tests/foo"
-                                 :imports '("tests/helper" "tests/hooks" "other"))
+                                 :imports '("tests/helper" "tests/hooks" "other")
+                                 :body (when load-env-test
+                                         "(when (equal (uiop:getenv \"ROVE_AGGREGATE_ENV\") \"default\")
+                                            (deftest env-test
+                                              (rove/tests/aggregate-system::record :env-test)
+                                              (ok t)))"))
                 (write-test-file root app "tests/bar"
                                  :body (when failing "(deftest failing (ok nil))"))
                 (write-test-file root app "plain/a")
@@ -228,3 +233,19 @@
        (ok (eql 1 (cli-run (funcall name "patched"))))
        (ok (eql 0 (cli-run "--update-snapshots" (funcall name "patched"))))
        (ok (search "(matches \"actual\" \"actual\")" (uiop:read-file-string source)))))))
+
+(deftest test-op-loads-with-default-env
+  (rove/core/run::call-with-local-envs
+   '(("ROVE_AGGREGATE_ENV" . "before"))
+   (lambda ()
+     (call-with-aggregate-project
+      (lambda (name app root)
+        (declare (ignore root))
+        (let ((*default-env* '(("ROVE_AGGREGATE_ENV" . "default"))))
+          (ok (equal '("ENV-TEST" "other" "tests/bar" "tests/foo")
+                     (sorted-events-of
+                      (lambda ()
+                        (ok (eql 0 (cli-run (concatenate 'string app "-op")
+                                            (funcall name "other"))))))))
+          (ok (equal "before" (uiop:getenv "ROVE_AGGREGATE_ENV")))))
+      :load-env-test t))))
